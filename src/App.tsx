@@ -115,7 +115,7 @@ export default function App() {
 
         <section className="cfg route" aria-label="Route">
           <Endpoint label="From" side="src" opts={opts} code={opts.src} method={methodOf(opts, 'src')} onCommit={commit} />
-          {(!market(opts.dst) || market(opts.dst)!.payin) && (
+          {(!market(opts.dst) || market(opts.dst)!.payin) && kindOf({ src: opts.dst, dst: opts.src }) !== 'unsupported' && (
             <button className="route-swap" aria-label="Swap source and destination" title="Swap source and destination" onClick={() => set({ ...pairFor(opts, 'src', opts.dst), kyc: 'sharing' })}>
               <Icon name="swap" size={12} />
             </button>

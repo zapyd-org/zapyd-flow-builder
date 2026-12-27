@@ -2,7 +2,7 @@
 // flow is well formed. Run with `npm run check`.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { COINS, DEFAULTS, DESTINATIONS, MARKETS, SOURCES, build, choices, market, normalize, pairFor, responseKey, stepFor, type Opts, type Step } from '../src/flow'
+import { COINS, DEFAULTS, DESTINATIONS, MARKETS, SOURCES, build, choices, market, normalize, pairFor, responseKey, stepFor, type Flow, type Opts, type Step } from '../src/flow'
 import RESPONSES from '../src/data/responses.json'
 import { prompt, route } from '../src/prompt'
 
@@ -185,6 +185,27 @@ const tron = { ...DEFAULTS, src: 'USDT', dst: 'PHP', network: 'tron' }
 assert(normalize(tron).network !== 'tron' && stepFor(normalize(tron), 'src', 'USDT').items.find((x) => x.value === 'tron')?.disabled)
 assert.equal(normalize({ ...tron, funding: 'prefunded' }).network, 'tron')
 assert(normalize({ ...tron, src: 'INR', dst: 'USDT' }).network === 'tron' && !stepFor(normalize(tron), 'dst', 'USDT').items.some((x) => x.disabled))
+
+// USD payins settle in USDC only, and every pick or swap from a valid route lands on a valid route.
+assert.equal(normalize({ ...DEFAULTS, src: 'USD', dst: 'USDT', network: 'tron' }).dst, 'USDC')
+const PICKS = [...new Set([...SOURCES, ...DESTINATIONS, 'USDT'])]
+for (const src of PICKS) for (const dst of PICKS) {
+  const o = normalize({ ...DEFAULTS, src, dst })
+  if ('unsupported' in build(o)) continue
+  for (const side of ['src', 'dst'] as const) for (const code of PICKS) {
+    if (code === 'USD' && side === 'dst') continue
+    if (side === 'src' && market(code) && !market(code)!.payin) continue
+    const n = normalize({ ...o, ...pairFor(o, side, code) })
+    assert('steps' in build(n) && n[side] === (code === 'USDT' && n.src === 'USD' ? 'USDC' : code), `${src}->${dst}: picking ${code} as ${side} gives ${n.src}->${n.dst}`)
+  }
+}
+// Values that an edited link can hold fall back to a real option.
+const bogus = normalize({ ...DEFAULTS, dst: 'PHP', funding: 'x', purpose: 'x', convert: 'x' } as unknown as Opts)
+assert.deepEqual([bogus.funding, bogus.purpose, bogus.convert], ['jit', 'payout', 'auto'])
+// The prompt covers the conversion errors of every prefunded payout, and KYC data before India's KYC mock.
+const autoPrompt = prompt(pre)
+assert(autoPrompt.includes('CONVERSION_WINDOW_CLOSED') && autoPrompt.includes('PAYOUT_QUOTATION_EXPIRED'))
+for (const kyc of ['sdk', 'sharing'] as const) assert(prompt(build(normalize({ ...DEFAULTS, src: 'INR', dst: 'USDC', kyc })) as Flow).includes('needs KYC data first'))
 
 // The UI Preview offers only supported phone countries, and its examples hold no retired shapes.
 const demo = readFileSync(new URL('../src/Demo.tsx', import.meta.url), 'utf8')

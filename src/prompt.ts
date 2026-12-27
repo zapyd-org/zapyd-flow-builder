@@ -37,7 +37,7 @@ function sandbox(st: Step, flow: Flow): string | undefined {
     case 'payer-verified':
       return us
         ? 'set it with `PATCH /cms/api/v1/kyc/mock-kyc-status` `{"customer_id": "...", "kyc_status": "VERIFIED"}`, the only value for US customers. The agreements call is still needed. The result isn\'t always immediate: poll the KYC details until `account_setup.ready` is `true`.'
-        : 'set it with `PATCH /cms/api/v1/kyc/mock-kyc-status` `{"customer_id": "...", "kyc_status": "VERIFIED"}`. It sends the same `CUSTOMER` webhook. Test `DOCUMENT_VERIFICATION_FAILED` too.'
+        : 'the customer needs KYC data first: send `POST /cms/api/v1/kyc/add-data` with any well-formed values, including `additional_info`, or finish the hosted flow. Then set the result with `PATCH /cms/api/v1/kyc/mock-kyc-status` `{"customer_id": "...", "kyc_status": "VERIFIED"}`. It sends the same `CUSTOMER` webhook. Test `DOCUMENT_VERIFICATION_FAILED` too.'
     case 'ben-create':
       return (st.body as { capabilities?: string[] } | undefined)?.capabilities?.includes('PAYIN') === false
         ? 'payouts to the country must be enabled for your organization in sandbox too. Ask support if this returns an error.'
@@ -112,7 +112,7 @@ export function prompt(flow: Flow) {
 
   out.push('', 'Before each order:')
   if (payin)
-    out.push('- Read `GET /pis/api/v1/payin/configuration` (cache daily) and call `GET /ren/api/v1/payin/limits/{customer_id}`. If `available_limit` doesn\'t cover the amount, collect EDD (`POST /ren/api/v1/payin/edd/save`) when `is_edd_required` is true, otherwise block until `full_limit_reset_timestamp`.')
+    out.push('- Read `GET /pis/api/v1/payin/configuration` (cache daily) and call `GET /ren/api/v1/payin/limits/{customer_id}`. If `available_limit` doesn\'t cover the amount, collect EDD (`POST /ren/api/v1/payin/edd/save`) when `is_edd_required` or `is_limit_increase_available` is true, otherwise block until `full_limit_reset_timestamp`.')
   if (payout)
     out.push(
       remit
@@ -141,7 +141,7 @@ export function prompt(flow: Flow) {
       '- `PAYIN_RFI` `REQUESTED` can also arrive after `SUCCESS`: answer every one. `MICRO_DEPOSIT` is not a payin: show the amount to the customer, and never credit it.',
     )
   if (convert) out.push('- Convert: `CONVERSION_WINDOW_CLOSED` means retry at `window.next_open`. `CONVERSION_AMOUNT_BELOW_MIN` means read `minimum` in the preview. After a timeout, retry with the same `client_reference_id`: the same request returns the existing conversion.')
-  if (prefunded) out.push('- `INSUFFICIENT_PREFUNDED_BALANCE`: top up, then create a new quotation. A payout that ends `FAILED` or `REFUNDED` releases its amount to your balance.')
+  if (prefunded) out.push('- A payout that needs a conversion can return `CONVERSION_WINDOW_CLOSED` from the quotation or the initiate call: retry in conversion hours, or convert ahead of time. `PAYOUT_QUOTATION_EXPIRED` also means your balance or the rate changed: create a new quotation. `INSUFFICIENT_PREFUNDED_BALANCE`: top up, then create a new quotation. A payout that ends `FAILED` or `REFUNDED` releases its amount to your balance.')
   if (payout)
     out.push(
       '- `PAYOUT` `IN_REVIEW`: send the user to `metadata.rfi_link` when present, otherwise wait. `FAILED` and `REFUNDED` are final; the reason is always the generic `Payout failed`. No webhook is sent for `PROCESSING`.',

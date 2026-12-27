@@ -146,6 +146,11 @@ export const PAYOUT_API: { value: Opts['purpose']; label: string; sub: string }[
 // Snap options that don't fit the current source and destination.
 export function normalize(o: Opts): Opts {
   const n = { ...o }
+  // USD payins settle in USDC only.
+  if (n.src === 'USD' && coin(n.dst)) n.dst = 'USDC'
+  if (n.funding !== 'prefunded') n.funding = 'jit'
+  if (n.purpose !== 'remittance') n.purpose = 'payout'
+  if (n.convert !== 'ahead') n.convert = 'auto'
   const c = choices(n)
   if (!c.payinMethods.includes(n.payinMethod)) n.payinMethod = c.payinMethods[0] ?? ''
   if (payoutMarket(n.dst)?.remittance_only) n.purpose = 'remittance'
@@ -214,11 +219,12 @@ export function pairFor(o: Opts, side: Side, code: string): Pick<Opts, 'src' | '
 }
 function flip(o: Opts, side: Side, code: string): Pick<Opts, 'src' | 'dst'> {
   if (side === 'src') {
-    if (code === o.dst) return { src: code, dst: o.src }
+    // The USA takes no payouts, so USD can't become the destination.
+    if (code === o.dst) return { src: code, dst: coin(o.src) || payoutMarket(o.src) ? o.src : coin(code) ? DEFAULTS.dst : 'USDC' }
     if (coin(code) && coin(o.dst)) return { src: code, dst: payoutMarket(o.src) ? o.src : DEFAULTS.dst }
     return { src: code, dst: o.dst }
   }
-  if (code === o.src) return { src: SOURCES.includes(o.dst) ? o.dst : 'USDC', dst: code }
+  if (code === o.src) return { src: SOURCES.includes(o.dst) && o.dst !== code ? o.dst : coin(code) ? 'USD' : 'USDC', dst: code }
   if (coin(code) && coin(o.src)) return { src: market(o.dst)?.payin ? o.dst : 'USD', dst: code }
   return { src: o.src, dst: code }
 }

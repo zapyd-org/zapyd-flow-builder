@@ -1030,6 +1030,7 @@ img.kmark { display: block; width: auto; max-width: 160px; height: 24px; border-
 /* KYC: requirement and document rows (kycd-doc). Concentric: 16 = 8 + 8 */
 .kdocs { display: flex; flex-direction: column; gap: 8px; }
 .kdoc { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 14px 8px 8px; border: 1px solid var(--k-line); border-radius: 16px; background: var(--k-field); text-align: left; }
+a.kdoc { color: inherit; }
 .kdoc-pick { transition-property: border-color, background-color, box-shadow, scale; transition-duration: 150ms; }
 .kdoc-pick:active { scale: 0.96; }
 .kdoc-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; background: var(--gray-100); color: var(--gray-700); transition-property: background-color, color; transition-duration: 150ms; }

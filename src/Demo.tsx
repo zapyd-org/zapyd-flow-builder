@@ -132,6 +132,9 @@ const MOCK_KYC: Step = {
   docs: '/api-reference-exchange/endpoint/kyc/mock-kyc-status',
 }
 
+// India's KYC data, as the Flow Builder's KYC sharing flow sends it.
+const SHARED_KYC = (build(normalize({ ...DEFAULTS, src: 'INR', dst: 'USDC', kyc: 'sharing' })) as Flow).steps.find((s) => s.id === 'payer-kyc')!
+
 function onboarding(u: User): JStep[] {
   const c = u.country
   const full = fullKyc(c)
@@ -171,7 +174,7 @@ function onboarding(u: User): JStep[] {
       phase: 'kyc',
       kind: 'api',
       title: 'Generate a KYC link',
-      text: 'Your app opens the returned `url`, Zapyd\'s hosted KYC flow. In sandbox you can skip it with Mock KYC Status.' + (isUs(c) ? ' Then reads `GET /kyc/details/{customer_id}`: `account_setup.documents` lists the agreements to show.' : ''),
+      text: 'Your app opens the returned `url`, Zapyd\'s hosted KYC flow. ' + (isUs(c) ? 'In sandbox you can skip it with Mock KYC Status. Then it reads `GET /kyc/details/{customer_id}`: `account_setup.documents` lists the agreements to show.' : 'In sandbox you can send sample KYC data and set the result with Mock KYC Status instead.'),
       method: 'POST',
       path: '/cms/api/v1/kyc/generate-link',
       body: { customer_id: ID.payer, redirect_url: 'https://yourapp.com/kyc/return' },
@@ -514,6 +517,7 @@ function respond(st: Step, body: Json = {}, c: Ctx): Json {
     if ('account_holder_name' in d) d.account_holder_name = holder
     if ('beneficiary_name' in d) d.beneficiary_name = holder
     if ('bank_name' in d) d.bank_name = body.identifiers?.bank_name ?? null
+    if ('bank_account_type' in d) d.bank_account_type = 'ACCOUNT_DETAILS'
     if ('bank_account_status' in d) d.bank_account_status = c.flow.steps.some((s) => s.id === 'bank-verified') ? 'PROCESSING' : 'VERIFIED'
   }
   if (path === '/kyc/remitter/create') {
@@ -823,10 +827,12 @@ const KIND_TEXT: Record<ReturnType<typeof kindOf>, string> = {
   unsupported: 'Pick a different pair',
 }
 const usdOf = (amount: number, code: string) => (market(code) ? amount / (RATE[code] ?? 1) : amount)
+// What arrives, rounded as the quotations round it: every screen shows the amount the order pays.
 const convert = (amount: number, src: string, dst: string) => {
-  const usd = usdOf(amount, src)
-  return market(dst) ? usd * (RATE[dst] ?? 1) : usd
+  const usd = Number(usdOf(amount, src).toFixed(2))
+  return market(dst) ? fiatAmount(usd * (RATE[dst] ?? 1), dst) : usd
 }
+const unitRate = (src: string, dst: string) => (RATE[dst] ?? 1) / (RATE[src] ?? 1)
 
 export default function Demo() {
   const [theme, setTheme] = useTheme()
@@ -886,9 +892,11 @@ export default function Demo() {
       const [first, ...last] = user.name.trim().split(/\s+/)
       return { first_name: first, last_name: last.join(' ') || first, ...own }
     }
+    // The account belongs to whoever is paid out.
+    if (s.id.startsWith('bank-') && body.identifiers?.account_holder_name) return { 'identifiers.account_holder_name': data['ben-create']?.full_name ?? user.name, ...own }
     if (s.id !== 'payout-quote') return own
     const usdc = Number(data['payin-quote']?.receiving_amount ?? usdOf(Number(amount), o.src))
-    const start: Record<string, string> = 'receiving_amount' in body ? { receiving_amount: String(Math.floor(usdc * (RATE[o.dst] ?? 1))) } : { sending_amount: usdc.toFixed(2) }
+    const start: Record<string, string> = 'receiving_amount' in body ? { receiving_amount: String(convert(usdc, asset, o.dst)) } : { sending_amount: usdc.toFixed(2) }
     return { ...start, ...own }
   }
 
@@ -947,7 +955,8 @@ export default function Demo() {
         body = request(st, editsFor(st), h)
       }
       if (st.ui === 'kyc-start' && alt && fullKyc(user.country)) {
-        // Sandbox: set the result instead of running the hosted flow.
+        // Sandbox: set the result instead of running the hosted flow. Outside the USA the mock needs KYC data first.
+        if (!isUs(user.country) && !(await call(SHARED_KYC))) return
         if (!(await call(MOCK_KYC, { customer_id: ID.payer, kyc_status: 'VERIFIED' }))) return
         for (const a of st.also ?? []) if (!(await call(a))) return
         setBusy(false)
@@ -1008,8 +1017,8 @@ export default function Demo() {
     if (coin(code)) p.network = method
     else if (side === 'src') p.payinMethod = method
     else p.rail = method
-    if (!sourcesFor(user.country).includes(p.src)) p.src = 'USDC'
-    if (kindOf(p) === 'unsupported') p.dst = coin(p.src) ? user.country.fiat : 'USDC'
+    if (!sourcesFor(user.country).includes(p.src)) p.src = coin(p.dst) && fullKyc(user.country) ? user.country.fiat : 'USDC'
+    if (kindOf(p) === 'unsupported') p.dst = !coin(p.src) ? 'USDC' : paysOut(user.country) ? user.country.fiat : DEFAULTS.dst
     if (p.src !== o.src) setAmount(startAmount(p.src))
     setO(normalize(p))
   }
@@ -1579,12 +1588,12 @@ function KycSsn(p: ScreenProps) {
 // Your own screen: the documents come from `account_setup.documents`.
 function KycTerms(p: ScreenProps) {
   const [ok, setOk] = useState(false)
-  const docs = (p.c.data['payer-details']?.account_setup.documents ?? []) as { key: string; title: string }[]
+  const docs = (p.c.data['payer-details']?.account_setup.documents ?? []) as { key: string; title: string; url: string }[]
   return (
     <Frame title="Review the agreements" sub="Read and accept these to open your account." cta="Accept and continue" ok={ok} busy={p.busy} onNext={() => p.onNext()}>
       <div className="kdocs">
         {docs.map((d) => (
-          <div key={d.key} className="kdoc">
+          <a key={d.key} className="kdoc kdoc-pick" href={d.url} target="_blank" rel="noreferrer" aria-label={`${d.title} (opens in a new tab)`}>
             <span className="kdoc-tile">
               <Icon name="file-invoice" size={20} />
             </span>
@@ -1592,7 +1601,7 @@ function KycTerms(p: ScreenProps) {
               <span className="kdoc-name">{d.title}</span>
             </span>
             <Icon name="external" size={14} />
-          </div>
+          </a>
         ))}
       </div>
       <label className="ktos">
@@ -1819,10 +1828,10 @@ function Calc(p: ScreenProps & { o: Opts; amount: string; onAmount: (a: string) 
   }
   const coinSide = coin(o.src) ? o.src : coin(o.dst) ? o.dst : null
   const fiat = coinSide === o.src ? o.dst : o.src
-  const rateText = coinSide ? `1 ${coinSide} = ${fmt(RATE[fiat] ?? 1)} ${fiat}` : `1 ${o.src} = ${convert(1, o.src, o.dst).toFixed(4)} ${o.dst}`
+  const rateText = coinSide ? `1 ${coinSide} = ${fmt(RATE[fiat] ?? 1)} ${fiat}` : `1 ${o.src} = ${unitRate(o.src, o.dst).toFixed(4)} ${o.dst}`
   return (
     <>
-      <Frame title="Send money" sub="Choose what you send and what arrives." cta="Review" ok={!bad && value > 0} onNext={() => p.onNext()}>
+      <Frame title="Send money" sub="Choose what you send and what arrives." cta="Review" ok={!bad && value > 0 && out > 0} onNext={() => p.onNext()}>
         <div className="kcalc">
           {row('src', 'You send', <input inputMode="decimal" value={p.amount} onChange={(e) => p.onAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Amount you send" />)}
           <div className={`kcalc-mid kind-${kind}`}>
@@ -1850,7 +1859,7 @@ function Calc(p: ScreenProps & { o: Opts; amount: string; onAmount: (a: string) 
               {side === 'src' && !p.sources.includes(p.user.country.fiat) && (
                 <p className="ksheet-note">{market(p.user.country.fiat)!.currency} payins aren't available, so you send stablecoins. You can still receive {p.user.country.fiat}.</p>
               )}
-              <CurrencyPick side={side} o={o} codes={side === 'src' ? p.sources : [...COINS, ...DESTINATIONS.filter((c) => !COINS.includes(c))]} onCommit={(code, method) => (p.onCommit(side, code, method), close())} />
+              <CurrencyPick side={side} o={o} codes={side === 'src' ? p.sources : [...(o.src === 'USD' ? OFFERED_COINS : COINS), ...DESTINATIONS.filter((c) => !COINS.includes(c))]} onCommit={(code, method) => (p.onCommit(side, code, method), close())} />
             </>
           )}
         </Sheet>
@@ -2037,7 +2046,7 @@ function Preview(p: ScreenProps) {
         <span className="klabel">Order details</span>
         <Rows
           rows={[
-            ['Rate', coinSide ? `1 ${coinSide} = ${fmt(RATE[fiat] ?? 1)} ${fiat}` : `1 ${o.src} = ${fmt(convert(1, o.src, o.dst))} ${o.dst}`],
+            ['Rate', coinSide ? `1 ${coinSide} = ${fmt(RATE[fiat] ?? 1)} ${fiat}` : `1 ${o.src} = ${unitRate(o.src, o.dst).toFixed(4)} ${o.dst}`],
             ['Fees', money(0, o.src)],
             ['Total to pay', money(amount, o.src)],
             ...(market(o.src) ? ([['Pay via', railName(o.payinMethod)]] as [string, string][]) : []),
@@ -2096,8 +2105,10 @@ function QrCard({ value, label, logo, hint }: { value: string; label: string; lo
 }
 
 // What the user needs for their method: wires have their own routing number.
+// The reference comes first, so the user sees it without a scroll.
 const depositRows = (d: Json, method: string): [string, string][] =>
   Object.entries(d)
+    .sort(([a], [b]) => Number(b === 'reference') - Number(a === 'reference'))
     .filter(([k]) => k !== 'rails' && k !== (method === 'WIRE' ? 'routing_number' : 'wire_routing_number'))
     .map(([k, v]) => [label(k), v && typeof v === 'object' ? Object.values(v).join(', ') : String(v)])
 
@@ -2252,7 +2263,8 @@ function FlowScreen(p: { st: Step; c: Ctx; busy: boolean; edits: Record<string, 
 }
 
 function Finished({ c, onRestart }: { c: Ctx; onRestart: () => void }) {
-  const last = c.flow.steps[c.flow.steps.length - 1]
+  // The webhook that ended the run; a read may follow it.
+  const last = [...c.flow.steps].reverse().find((s) => s.kind === 'event')!
   const hash = new URLSearchParams(c.o as unknown as Record<string, string>).toString()
   return (
     <div className="kscreen">
