@@ -26,6 +26,7 @@ import {
   normalize,
   pairFor,
   railName,
+  responseKey,
   stepFor,
   subtitle,
   type Flow,
@@ -51,17 +52,15 @@ interface Country {
   alpha3: string
   sample: string
 }
-// Phone countries, one per market. Each maps to the market whose currency it uses.
+// Phone countries, one per market in markets.json (`npm run check` compares the two).
 const COUNTRIES: Country[] = [
   { iso2: 'in', name: 'India', dial: '+91', fiat: 'INR', alpha3: 'IND', sample: '98765 43210' },
   { iso2: 'us', name: 'United States', dial: '+1', fiat: 'USD', alpha3: 'USA', sample: '212 555 0123' },
-  { iso2: 'ae', name: 'United Arab Emirates', dial: '+971', fiat: 'AED', alpha3: 'ARE', sample: '50 123 4567' },
   { iso2: 'bd', name: 'Bangladesh', dial: '+880', fiat: 'BDT', alpha3: 'BGD', sample: '1712 345678' },
   { iso2: 'cn', name: 'China', dial: '+86', fiat: 'CNY', alpha3: 'CHN', sample: '131 2345 6789' },
   { iso2: 'id', name: 'Indonesia', dial: '+62', fiat: 'IDR', alpha3: 'IDN', sample: '812 3456 7890' },
   { iso2: 'ph', name: 'Philippines', dial: '+63', fiat: 'PHP', alpha3: 'PHL', sample: '917 123 4567' },
   { iso2: 'vn', name: 'Vietnam', dial: '+84', fiat: 'VND', alpha3: 'VNM', sample: '912 345 678' },
-  { iso2: 'ng', name: 'Nigeria', dial: '+234', fiat: 'NGN', alpha3: 'NGA', sample: '802 123 4567' },
 ]
 
 interface User {
@@ -75,13 +74,18 @@ const NEW_USER: User = { name: 'Chakravarti Avinit', email: 'avinit@zapyd.com', 
 // Countries whose currency has payins get full KYC through the hosted flow;
 // the rest are created without PAYIN and send KYC data (an address, no documents).
 const fullKyc = (c: Country) => !!market(c.fiat)?.payin
+// The USA takes payins only.
+const paysOut = (c: Country) => !!market(c.fiat)?.rails.length
+const isUs = (c: Country) => c.fiat === 'USD'
+// What the paying user is created with. India takes remittance payouts only.
+const capabilities = (c: Country) => (!fullKyc(c) ? ['PAYOUT'] : !paysOut(c) ? ['PAYIN'] : ['PAYIN', market(c.fiat)!.remittance_only ? 'REMITTANCE_PAYOUT' : 'PAYOUT'])
 // The preview offers USDT next to USDC; the Flow Builder's pickers stay on USDC.
 const COINS = [...OFFERED_COINS, 'USDT']
 const sourcesFor = (c: Country) => [...COINS, ...(fullKyc(c) ? [c.fiat] : [])]
 
 function startOpts(c: Country): Opts {
   const o = fullKyc(c) ? { src: c.fiat, dst: 'USDC' } : { src: 'USDC', dst: c.fiat }
-  return normalize({ ...DEFAULTS, ...o, payinMethod: c.fiat === 'USD' ? 'ACH_PULL' : '' })
+  return normalize({ ...DEFAULTS, ...o })
 }
 const START_AMOUNT: Record<string, string> = { INR: '10000', USD: '1000' }
 const startAmount = (src: string) => START_AMOUNT[src] ?? '100'
@@ -89,7 +93,7 @@ const startAmount = (src: string) => START_AMOUNT[src] ?? '100'
 // Payins and payouts answer quotation and initiate with 201 Created; every
 // other call shown here answers 200 OK.
 const httpStatus = (st: { method?: string; path?: string }) =>
-  st.method === 'POST' && /^\/(pis|pos)\/api\/v1\/.*\/(quotation|initiate)$/.test(st.path ?? '') ? ['201', 'Created'] : ['200', 'OK']
+  st.method === 'POST' && /^\/(pis|pos)\/api\/v1\/.*\/(quotation|initiate|convert)$/.test(st.path ?? '') ? ['201', 'Created'] : ['200', 'OK']
 
 const Flag = ({ c, size = 20 }: { c: Country; size?: number }) => <img className="flag" src={`/flags/${c.iso2}.svg`} width={size} height={size} alt="" />
 
@@ -102,14 +106,15 @@ const PHASES: { id: Phase; title: string }[] = [
   { id: 'route', title: 'Choose a route' },
   { id: 'transfer', title: 'Transfer' },
 ]
-type Ui = 'signup' | 'email-otp' | 'phone' | 'phone-otp' | 'kyc-start' | 'kyc-pan' | 'kyc-doc' | 'kyc-check' | 'kyc-selfie' | 'kyc-address' | 'kyc-done' | 'calc' | 'preview'
+type Ui = 'signup' | 'email-otp' | 'phone' | 'phone-otp' | 'kyc-start' | 'kyc-pan' | 'kyc-ssn' | 'kyc-doc' | 'kyc-check' | 'kyc-selfie' | 'kyc-terms' | 'kyc-address' | 'kyc-done' | 'calc' | 'preview'
 interface JStep extends Step {
   phase: Phase
   // A screen of its own; flow.ts steps without one use the generic screen.
   ui?: Ui
   // Runs inside Zapyd's hosted KYC page rather than your app.
   hosted?: boolean
-  // Calls with nothing for the user to see, sent right after this step's call.
+  // Calls with nothing for the user to see, sent right before or after this step's own.
+  before?: Step[]
   also?: Step[]
 }
 
@@ -122,7 +127,7 @@ const MOCK_KYC: Step = {
   kind: 'api',
   title: 'Mock the KYC result',
   text: '',
-  method: 'POST',
+  method: 'PATCH',
   path: '/cms/api/v1/kyc/mock-kyc-status',
   docs: '/api-reference-exchange/endpoint/kyc/mock-kyc-status',
 }
@@ -143,17 +148,16 @@ function onboarding(u: User): JStep[] {
       phase: 'signup',
       kind: 'api',
       title: 'Create the customer',
-      text: `Once the phone is verified, your backend registers the user with Zapyd. Save the returned \`id\` as \`customer_id\`.${full ? '' : ' `capabilities: ["PAYOUT"]` skips the KYC journey: the customer sends only the fields for its country. Payouts to the country must be enabled for your organization.'}`,
+      text: `Once the phone is verified, your backend registers the user with Zapyd. Save the returned \`id\` as \`customer_id\`.${isUs(c) ? ' `email` is required for US customers.' : full ? ' `REMITTANCE_PAYOUT` lets the user receive INR too.' : ' `capabilities: ["PAYOUT"]` skips the KYC journey: the customer sends only the fields for its country. Payouts to the country must be enabled for your organization.'}`,
       method: 'POST',
       path: '/cms/api/v1/customer/create',
       body: {
-        ...(full ? {} : { capabilities: ['PAYOUT'] }),
+        capabilities: capabilities(c),
         client_reference_id: 'user-001',
         full_name: u.name,
         email: u.email,
         phone,
         alpha_3_country_code: c.alpha3,
-        ...(c.fiat === 'USD' ? { dob: '1990-01-15' } : {}),
       },
       returns: ID.payer,
       docs: full ? '/api-reference-exchange/endpoint/customer/create' : '/guides/customers/payout-requirements',
@@ -167,25 +171,57 @@ function onboarding(u: User): JStep[] {
       phase: 'kyc',
       kind: 'api',
       title: 'Generate a KYC link',
-      text: 'Your app opens the returned `url`, Zapyd\'s hosted KYC flow. In sandbox you can skip it with Mock KYC Status.',
+      text: 'Your app opens the returned `url`, Zapyd\'s hosted KYC flow. In sandbox you can skip it with Mock KYC Status.' + (isUs(c) ? ' Then reads `GET /kyc/details/{customer_id}`: `account_setup.documents` lists the agreements to show.' : ''),
       method: 'POST',
       path: '/cms/api/v1/kyc/generate-link',
       body: { customer_id: ID.payer, redirect_url: 'https://yourapp.com/kyc/return' },
       docs: '/guides/customers/kyc-sdk',
+      also: isUs(c)
+        ? [
+            {
+              n: 0,
+              id: 'payer-details',
+              kind: 'api',
+              title: 'Get the agreements',
+              text: '',
+              method: 'GET',
+              path: `/cms/api/v1/kyc/details/${ID.payer}`,
+              docs: '/api-reference-exchange/endpoint/kyc/details',
+            },
+          ]
+        : undefined,
     })
     const india = c.fiat === 'INR'
     if (india) steps.push(app('kyc-pan', 'kyc-pan', 'kyc', 'PAN', 'Hosted by Zapyd. The PAN must be valid, belong to an individual, match the name and date of birth, and be linked to an Aadhaar.', { hosted: true }))
+    if (isUs(c)) steps.push(app('kyc-ssn', 'kyc-ssn', 'kyc', 'Tax ID and address', 'Hosted by Zapyd. US users give their Social Security number and a proof of address.', { hosted: true }))
     steps.push(
       app('kyc-doc', 'kyc-doc', 'kyc', 'Identity document', india ? 'Hosted by Zapyd. Aadhaar is verified with an OTP through DigiLocker, so there\'s nothing to upload. A passport is uploaded, front and back.' : 'Hosted by Zapyd. The user picks a document and photographs it.', { hosted: true }),
       app('kyc-check', 'kyc-check', 'kyc', 'Document check', 'Hosted by Zapyd. Forgery checks and OCR, then the details are matched.', { hosted: true }),
       app('kyc-selfie', 'kyc-selfie', 'kyc', 'Liveness and face match', 'Hosted by Zapyd. A live selfie, matched with the document. Allow camera access if you embed the flow in a webview.', { hosted: true }),
+      ...(isUs(c)
+        ? [
+            {
+              n: 0,
+              id: 'payer-agreements',
+              ui: 'kyc-terms' as const,
+              phase: 'kyc' as const,
+              kind: 'api' as const,
+              title: 'Record the acceptance',
+              text: 'Your app shows every document, and sends this only after the user accepts, with their own `ip_address`. Without it a US user never becomes `VERIFIED`. It can run before or after the identity check.',
+              method: 'PATCH' as const,
+              path: '/cms/api/v1/kyc/update-kyc-additional-info',
+              body: { customer_id: ID.payer, additional_info: { agreements_accepted: true }, ip_address: '203.0.113.10' },
+              docs: '/api-reference-exchange/endpoint/kyc/accept-agreements',
+            },
+          ]
+        : []),
       {
         n: 0,
         id: 'payer-verified',
         phase: 'kyc',
         kind: 'event',
         title: 'Wait for VERIFIED',
-        text: 'The `CUSTOMER` webhook reports `VERIFIED`. Arriving at `redirect_url` doesn\'t mean the user passed, so wait for the webhook.',
+        text: 'The `CUSTOMER` webhook reports `VERIFIED`. Arriving at `redirect_url` doesn\'t mean the user passed, so wait for the webhook.' + (isUs(c) ? ' US accounts are ready when `account_setup.ready` in the KYC details is `true`.' : ''),
         docs: '/guides/development-and-testing/webhooks',
       },
     )
@@ -213,7 +249,7 @@ function onboarding(u: User): JStep[] {
         phase: 'kyc',
         kind: 'api',
         title: 'Add the address',
-        text: `${c.name} needs ${m.address.map((a) => `\`${a}\``).join(', ')}${ben.length ? ', and `beneficiary_identifiers`: the sender details of a customer paid out to its own account' : ''}.`,
+        text: `${c.name} needs ${m.address.map((a) => `\`${a}\``).join(', ')}${ben.length ? ', and `beneficiary_identifiers`: the sender details of a customer paid out to its own account' : ''}. The response says \`VERIFIED\` at once, and no webhook follows.`,
         method: 'POST',
         path: '/cms/api/v1/kyc/add-data',
         body: {
@@ -243,12 +279,21 @@ function transfer(o: Opts, u: User): { flow?: Flow; steps: JStep[] } {
   const init = f.steps.find((s) => s.id === 'payin-initiate')
   const send = f.steps.find((s) => s.id === 'payout-send')
   const out = f.steps.find((s) => s.id === 'payout-initiate')
+  // India pays, then initiates with the UTR. The USA initiates before the user pays.
+  const payFirst = !!init && f.steps.findIndex((s) => s.id === 'payin-pay') < f.steps.indexOf(init)
   const steps: JStep[] = []
+  let before: Step[] = []
+  const short = (x: Step) => x.path!.replace(/^\/\w+\/api\/v1/, '').replace(ID.payin, '{payin_id}')
   for (const s of f.steps) {
-    if (s.id.startsWith('payer-') || (self && s.id.startsWith('ben-')) || s.id === 'payin-initiate') continue
+    if (s.id.startsWith('payer-') || (self && s.id.startsWith('ben-')) || (s.id === 'payin-initiate' && payFirst)) continue
     if (s.id === 'payout-initiate' && send) continue
+    // Your backend checks the prefunded balance on its own, before it quotes.
+    if (s.id === 'payout-funding' || s.id === 'payout-balance') {
+      before.push(s)
+      continue
+    }
     // The pay and send screens' buttons send the initiate call, so each pair is one step.
-    if (s.id === 'payin-pay' && init) {
+    if (s.id === 'payin-pay' && init && payFirst) {
       steps.push({ ...init, id: 'payin-pay', phase: 'transfer', title: s.title, text: `${s.text} The button then calls initiate: ${init.text}`, body: swap(init.body) })
       continue
     }
@@ -257,14 +302,19 @@ function transfer(o: Opts, u: User): { flow?: Flow; steps: JStep[] } {
       continue
     }
     const st: JStep = { ...s, phase: 'transfer', body: s.body && swap(s.body) }
-    // A call with no screen of its own (the balance check, a KYC call with
+    if (before.length) {
+      st.before = before
+      st.text = `Your backend first calls ${before.map((x) => `\`${short(x)}\``).join(' and ')}. ${st.text}`
+      before = []
+    }
+    // A call with no screen of its own (the US initiate, a KYC call with
     // nothing to type) runs right after the step before it.
     const prev = steps[steps.length - 1]
     // Bank account: the user types it once on the check screen, then it's added.
-    const silent = s.kind === 'api' && (s.id === 'payout-balance' || s.id === 'ben-config' || (s.id === 'bank-create' && prev?.id === 'bank-validate') || (s.id === 'ben-kyc' && !fields((st.body ?? {}) as Json).length))
+    const silent = s.kind === 'api' && (s.id === 'payin-initiate' || s.id === 'payin-fetch' || s.id === 'ben-config' || (s.id === 'bank-create' && prev?.id === 'bank-validate') || (s.id === 'ben-kyc' && !fields((st.body ?? {}) as Json).length))
     if (prev && silent) {
       prev.also = [...(prev.also ?? []), st]
-      prev.text += ` Then calls \`${s.path!.replace(/^\/\w+\/api\/v1/, '')}\`: ${s.text}`
+      prev.text += ` Then calls \`${short(s)}\`: ${s.text}`
     } else steps.push(st)
   }
   return { flow: f, steps }
@@ -296,6 +346,11 @@ const money = (v: unknown, code: string) => {
     ? n.toLocaleString('en-US', { style: 'currency', currency: code, maximumFractionDigits: 2 })
     : `${n.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${code}`
 }
+
+// On-chain amounts, digit for digit: the last decimals identify the deposit.
+const exact = (v: unknown, code: string) => `${v} ${code}`
+// PHP and IDR are paid in whole units.
+const fiatAmount = (n: number, fiat: string) => (fiat === 'PHP' || fiat === 'IDR' ? Math.floor(n) : Number(n.toFixed(2)))
 
 interface Ctx {
   o: Opts
@@ -329,7 +384,7 @@ const LABEL: Record<string, string> = {
   receiving_amount: 'Recipient gets',
   street: 'Street',
   id_number: 'Passport number',
-  narrative: 'Reference to include',
+  reference: 'Reference to include',
 }
 const label = (path: string) => {
   const k = path.split('.').pop()!
@@ -358,104 +413,147 @@ function request(st: Step, edits: Record<string, string> = {}, hash = ''): Json 
 
 // ---------------------------------------------------------------- responses
 
+// The KYC requirements of a customer without PAYIN, from the market's own fields.
+function requirements(fiat: string, capability: string): Json {
+  const m = market(fiat)!
+  const remit = capability === 'REMITTANCE_PAYOUT'
+  return {
+    [capability]: {
+      kyc: { method: 'DATA', fields: { tax_number: { required: false } } },
+      address_fields: (remit ? m.remittance_address : m.address) ?? [],
+      bank: {
+        default_method: m.rails[0].method,
+        methods: Object.fromEntries(
+          m.rails.map((x) => [
+            x.method,
+            {
+              label: railName(x.method),
+              identifiers: Array.isArray(x.identifiers) ? x.identifiers : Object.keys(x.identifiers),
+              optional_identifiers: x.optional ?? [],
+              beneficiary_identifiers: (remit ? x.remittance : x.beneficiary) ?? [],
+            },
+          ]),
+        ),
+      },
+    },
+  }
+}
+
 function respond(st: Step, body: Json = {}, c: Ctx): Json {
-  const path = st.path!.replace(/^\/\w+\/api\/v1/, '').replace(/^\/kyc\/configuration\/.*/, '/kyc/configuration')
+  const payin = st.path!.startsWith('/pis/')
+  const fiat = payin ? c.o.src : c.o.dst
+  const path = responseKey(st.path!, fiat)
   const res = structuredClone((RESPONSES as Record<string, Json>)[path])
   const d: Json = res.data
-  const payin = path.startsWith('/payin')
-  const fiat = payin ? c.o.src : c.o.dst
   const quote = c.data[payin ? 'payin-quote' : 'payout-quote']
   const initiate = path.endsWith('/initiate')
+  const order = c.data['payin-initiate'] ?? c.data['payin-pay']
+  // The customer the call is about: the paying user or the beneficiary.
+  const payer = st.path!.includes(ID.payer) || body.customer_id === ID.payer
+  const customer = c.data[payer ? 'payer-create' : 'ben-create']
 
   if (initiate && quote) for (const k of Object.keys(d)) if (k in quote && k !== 'id' && k !== 'created_at') d[k] = quote[k]
+  if (path === '/payin/order' && order) for (const k of Object.keys(d)) if (k in order && k !== 'status') d[k] = order[k]
   for (const [k, v] of Object.entries(body)) if (k in d) d[k] = v
   if ('asset' in d) d.asset = c.asset
   if ('fiat' in d) d.fiat = fiat
-  if ('network' in d) d.network = c.o.network
-  if (d.fees) d.fees = Object.fromEntries(Object.entries(d.fees).map(([k, v]) => [k, typeof v === 'number' ? 0 : '0.00']))
+  // Payins answer the network in upper case.
+  if ('network' in d) d.network = payin ? c.o.network.toUpperCase() : c.o.network
 
-  if (path.endsWith('/quotation')) {
+  if (path.includes('/quotation')) {
     const rate = RATE[fiat] ?? 1
-    d.rate = String(rate)
-    if (payin) d.receiving_amount = (Number(d.sending_amount) / rate).toFixed(2)
-    else if (body.receiving_amount) d.sending_amount = (Number(body.receiving_amount) / rate).toFixed(2)
-    else d.receiving_amount = (Number(d.sending_amount) * rate).toFixed(2)
-    d.sending_amount = Number(d.sending_amount).toFixed(2)
-    d.receiving_amount = Number(d.receiving_amount).toFixed(2)
+    d.rate = rate
+    if (payin) {
+      d.sending_amount = Number(body.sending_amount)
+      d.receiving_amount = Number((d.sending_amount / rate).toFixed(2))
+    } else {
+      d.receiving_amount = fiatAmount(body.receiving_amount ? Number(body.receiving_amount) : Number(body.sending_amount) * rate, fiat)
+      d.sending_amount = body.receiving_amount ? Number((d.receiving_amount / rate).toFixed(2)) : Number(body.sending_amount)
+      // Slightly more than sending_amount: the extra decimals identify the deposit.
+      d.deposit_amount = c.o.funding === 'prefunded' ? null : Number((d.sending_amount + 0.0042).toFixed(4))
+      d.wallet_address = walletFor(c.o.network)
+    }
+    d.fees = Object.fromEntries(Object.keys(d.fees).map((k) => [k, k === 'gross_effective_exchange_rate' ? rate : 0]))
     d.created_at = now()
     d.expiry_time = now(10 * 60e3)
-    if ('wallet_address' in d) d.wallet_address = walletFor(c.o.network)
-    if (payin) {
-      if (c.o.payinMethod === 'ACH_PULL') delete d.deposit_instructions
-      else if (fiat === 'USD')
-        d.deposit_instructions = {
-          account_number: '000123456789',
-          routing_number: '123456789',
-          bank_name: 'Sandbox Bank',
-          bank_address: '1 Sandbox Way, New York, NY 10001',
-          account_holder_name: 'Zapyd Sandbox',
-          narrative: `ZPD${digits(8)}`,
-        }
-      else if (c.o.payinMethod === 'UPI') d.deposit_instructions.deep_link = d.deposit_instructions.deep_link.replace(/am=\d+/, `am=${body.sending_amount}`)
-      else {
-        delete d.deposit_instructions.deep_link
-        delete d.deposit_instructions.ios_checkout_link
-      }
-    }
+    if (c.o.payinMethod === 'UPI' && payin) d.deposit_instructions = { deep_link: `upi://pay?pa=testing-payin@ybl&am=${body.sending_amount}` }
+    if (fiat === 'USD' && payin) d.deposit_instructions.account_holder_name = c.user.name
   }
   if (initiate) {
     d.quotation_id = quote?.id
     d.status = 'PROCESSING'
     d.created_at = now()
-    if ('updated_at' in d) d.updated_at = now()
     if (payin) d.wallet_address = walletFor(c.o.network)
-    for (const k of ['transaction_hash', 'utr', 'transaction_reference_id']) if (k in d && !(k in body)) d[k] = null
+    for (const k of ['transaction_hash', 'client_reference_id']) if (k in d && !(k in body)) d[k] = null
+    if ('transaction_reference_id' in d && !body.transaction_reference_id) d.transaction_reference_id = ''
+  }
+  // The rail the money came in on, in lower case for USD.
+  if (path === '/payin/order') {
+    if (fiat === 'USD') d.payment_method = c.o.payinMethod.toLowerCase()
+    d.updated_at = now()
   }
 
-  if (path.startsWith('/customer')) {
+  if (path === '/customer/create') {
     d.country = body.alpha_3_country_code
-    d.status = 'UNVERIFIED'
     for (const k of ['email', 'phone', 'document_type']) if (!(k in body)) d[k] = null
+    if (body.phone) d.phone = `${COUNTRIES.find((x) => x.alpha3 === body.alpha_3_country_code)?.dial}${body.phone}`
+  } else if ('capabilities' in d && customer) d.capabilities = customer.capabilities
+  if (path === '/kyc/configuration') {
+    const code = payer ? c.user.country.fiat : c.o.dst
+    d.customer_id = payer ? ID.payer : c.data['ben-create']?.id
+    d.country = market(code)!.alpha3
+    d.requirements = requirements(code, d.capabilities[0])
   }
-  if (path.includes('bank/') && path !== '/bank/generate-link') {
+  // Without PAYIN, add-data verifies the customer at once.
+  if (path === '/kyc/add-data' && !d.capabilities.includes('PAYIN')) d.status = 'VERIFIED'
+  if (path === '/kyc/mock-kyc-status') d.status = isUs(c.user.country) ? 'PROCESSING' : body.kyc_status
+  if (path === '/kyc/details') d.customer_id = ID.payer
+  if (path.startsWith('/bank/')) {
     d.country = market(c.o.dst)!.alpha3
-    d.beneficiary_name = String(c.data['ben-create']?.full_name ?? c.user.name).toUpperCase()
-    d.bank_name = body.identifiers?.bank_name ?? null
-    d.bank_account_status = c.flow.steps.some((s) => s.id === 'bank-verified') ? 'PROCESSING' : 'VERIFIED'
+    const holder = String(c.data['ben-create']?.full_name ?? c.user.name).toUpperCase()
+    if ('account_holder_name' in d) d.account_holder_name = holder
+    if ('beneficiary_name' in d) d.beneficiary_name = holder
+    if ('bank_name' in d) d.bank_name = body.identifiers?.bank_name ?? null
+    if ('bank_account_status' in d) d.bank_account_status = c.flow.steps.some((s) => s.id === 'bank-verified') ? 'PROCESSING' : 'VERIFIED'
   }
   if (path === '/kyc/remitter/create') {
+    for (const k of ['client_reference_id', 'email', 'gender', 'occupation', 'state', 'postal_code', 'id_issued_country']) if (!(k in body)) d[k] = null
     d.full_name = `${body.first_name} ${body.last_name}`
-    d.email = body.email ?? null
     d.document_type = body.id_type
     d.created_at = now().replace('Z', '+00:00')
   }
-  if (path === '/payout/balance') d.available_balance = { [c.asset]: '15000.50' }
-  if (path === '/customer/create' && body.phone) d.phone = `${c.user.country.dial}${body.phone}`
-  if (path === '/kyc/generate-link') d.url = `https://app.zapyd.com/kyc?kyc_id=${crypto.randomUUID()}`
-
-  if (path === '/kyc/mock-kyc-status') d.status = body.kyc_status
-  d.id = st.returns ?? (path.endsWith('add-data') || path === '/kyc/mock-kyc-status' ? body.customer_id : crypto.randomUUID())
+  if (path === '/payout/funding') {
+    d.deposit_wallet.address = walletFor(c.o.network)
+    d.deposit_wallet.network = c.o.network.toUpperCase()
+  }
+  if (path === '/payout/balance') d.balances = [...COINS, c.o.dst].map((currency) => ({ currency, available: currency === c.asset ? '15000.00' : '0.00', held: '0.00' }))
+  if (path === '/kyc/generate-link') {
+    d.kyc_id = crypto.randomUUID()
+    d.url = `https://app.zapyd.com/kyc?kyc_id=${d.kyc_id}`
+  }
+  if ('id' in d) d.id = st.returns ?? (path === '/payin/order' ? ID.payin : (body.customer_id && path.startsWith('/kyc/') ? body.customer_id : crypto.randomUUID()))
   return res
 }
 
 const HOOKS: Record<string, { type: string; event: string; from: string }> = {
   'payer-verified': { type: 'CUSTOMER', event: 'VERIFIED', from: 'payer-create' },
   'bank-verified': { type: 'BANK', event: 'VERIFIED', from: 'bank-create' },
-  'payin-success': { type: 'PAYIN', event: 'SUCCESS', from: 'payin-pay' },
+  'payin-success': { type: 'PAYIN', event: 'SUCCESS', from: 'payin-initiate' },
   'payout-success': { type: 'PAYOUT', event: 'SUCCESS', from: 'payout-initiate' },
 }
+// Where the initiate call ran from the screen before it.
+const MERGED: Record<string, string> = { 'payin-initiate': 'payin-pay', 'payout-initiate': 'payout-send' }
 
 function webhook(st: Step, c: Ctx): Json {
   const h = HOOKS[st.id]
-  // Per-order payouts initiate from the send screen.
-  const src = c.data[h.from] ?? (h.from === 'payout-initiate' ? c.data['payout-send'] : undefined) ?? {}
+  const src = c.data[h.from] ?? c.data[MERGED[h.from]] ?? {}
   const metadata =
     h.type === 'PAYIN'
-      ? { ...(src.transaction_reference_id ? { transaction_reference_id: src.transaction_reference_id } : {}), transaction_hash: txHash(c.o.network) }
+      ? { transaction_reference_id: src.transaction_reference_id ?? '', transaction_hash: txHash(c.o.network), hold_reason: null, rfi: null }
       : h.type === 'PAYOUT'
-        ? { client_reference_id: src.client_reference_id, ...(c.o.dst === 'INR' ? { utr: digits(12) } : {}) }
+        ? { client_reference_id: src.client_reference_id, utr: digits(12) }
         : {}
-  return { type: h.type, id: src.id, event: h.event, timestamp: now(), metadata }
+  return { type: h.type, id: src.id, event: h.event, ...(h.type === 'PAYIN' ? { event_id: crypto.randomUUID() } : {}), timestamp: now(), metadata }
 }
 
 // ---------------------------------------------------------------- screens
@@ -486,16 +584,14 @@ function copy(st: Step, c: Ctx): Copy {
       return verify('your')
     case 'payer-verified':
       return { title: 'Checking your identity', done: "You're verified", cta: 'Continue' }
-    case 'payin-link':
-      return { title: 'Link your bank account', sub: 'Sign in to your bank and choose the account to pay from.', cta: 'Link account' }
     case 'payin-quote':
       return { title: 'Lock the rate', sub: `${money(c.amount, o.src)} via ${railName(o.payinMethod)}, as you chose. The quote holds the rate for 10 minutes.`, cta: 'Get a quote' }
     case 'payin-pay':
-      if (o.payinMethod === 'ACH_PULL')
-        return { title: `Pay ${money(pq?.sending_amount, o.src)}`, sub: 'Zapyd debits this amount from your linked bank account. You don\'t make a transfer.', cta: 'Confirm payment' }
+      if (sm?.payin?.reference !== 'required')
+        return { title: `Pay ${money(pq?.sending_amount, o.src)}`, sub: `Send exactly this amount by ${railName(o.payinMethod)}, in one transfer, from a bank account in your name. Include the reference.`, cta: "I've sent it" }
       return {
         title: `Pay ${money(pq?.sending_amount, o.src)}`,
-        sub: `Send exactly this amount, from a bank account in your name, before ${pq ? new Date(pq.expiry_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'the quote expires'}.${sm?.payin?.reference === 'required' ? ' Then enter the 12-digit UTR your bank gave you.' : ''}`,
+        sub: `Send exactly this amount, from a bank account in your name, before ${pq ? new Date(pq.expiry_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'the quote expires'}. Then enter the UTR your bank gave you.`,
         cta: "I've paid",
       }
     case 'payin-success':
@@ -504,7 +600,6 @@ function copy(st: Step, c: Ctx): Copy {
       return { title: sm ? 'Who are you sending to?' : 'Who gets the money?', sub: `The holder of the bank account in ${dm!.country}.`, cta: 'Continue' }
     case 'ben-kyc':
       if (st.method === 'GET') return { title: 'Recipient profile', sub: 'No documents needed.', cta: 'Continue' }
-      if ((st.body as Json)?.income_range) return { title: 'PAN, income and profession', sub: 'Required to receive payouts in India. No documents needed.', cta: 'Continue' }
       if (st.path?.endsWith('/kyc/add-data') && !(st.body as Json)?.selfie_url) return { title: 'Recipient check', sub: 'A light check on the person receiving the money.', cta: 'Submit' }
       return verify("the recipient's")
     case 'ben-address':
@@ -516,15 +611,13 @@ function copy(st: Step, c: Ctx): Copy {
     case 'bank-verified':
       return { title: 'Verifying the account', done: 'Account verified', cta: 'Continue' }
     case 'remitter-create':
-      return { title: 'Sender details', sub: 'The person sending the money, who lives outside India.', cta: 'Continue' }
+      return { title: 'Sender details', sub: o.dst === c.user.country.fiat ? 'The person abroad who sends you this money.' : 'The person sending the money, who lives outside India.', cta: 'Continue' }
     case 'payout-quote':
       return {
         title: 'Lock the rate',
         sub: sm ? `The ${asset} your payin delivered now funds the ${dm!.currency} payout.` : `${asset} to convert to ${dm!.currency}, as you chose.`,
         cta: 'Get a quote',
       }
-    case 'payout-balance':
-      return { title: 'Review', sub: 'Paid from your prefunded balance.', cta: 'Continue' }
     case 'payout-send':
       return { title: `Send ${asset}`, sub: `Your app sends exactly this amount on ${net} to the quoted address.`, cta: `Send ${asset}` }
     case 'payout-initiate':
@@ -718,7 +811,7 @@ const LOG_ICON: Partial<Record<string, string>> = {
   'kyc-doc': 'id-card',
   'kyc-check': 'id-card',
   'kyc-selfie': 'id-card',
-  'payin-link': 'landmark',
+  'kyc-ssn': 'id-card',
   'payin-pay': 'banknote',
   'payout-send': 'send',
 }
@@ -788,7 +881,8 @@ export default function Demo() {
     const own = edits[s.id] ?? {}
     if (!body) return own
     if (s.id === 'payin-quote') return { sending_amount: amount, ...own }
-    if (s.id === 'remitter-create') {
+    // The user is the sender, unless the money goes to the user.
+    if (s.id === 'remitter-create' && o.dst !== user.country.fiat) {
       const [first, ...last] = user.name.trim().split(/\s+/)
       return { first_name: first, last_name: last.join(' ') || first, ...own }
     }
@@ -838,27 +932,29 @@ export default function Demo() {
   const next = async (alt = false) => {
     if (!st || busy) return
     if (st.kind === 'event') return setI(i + 1)
+    const paid = `${money(data['payin-quote']?.sending_amount, o.src)} via ${railName(o.payinMethod)}. Not an API call.`
     if (st.kind === 'api') {
       setBusy(true)
       const run = epoch.current
       if (st.ui === 'phone-otp') note(st, `Phone ${user.country.dial} ${user.phone} verified by your app.`)
       if (st.id === 'payin-pay')
-        note(st, o.payinMethod === 'ACH_PULL' ? `User confirmed the ${money(data['payin-quote']?.sending_amount, o.src)} debit from their linked account.` : `User paid ${money(data['payin-quote']?.sending_amount, o.src)} via ${railName(o.payinMethod)}. Not an API call.`)
+        note(st, `User paid ${paid}`)
       let body = request(st, editsFor(st), hash)
       if (st.id === 'payout-send') {
         const h = txHash(o.network)
         setHash(h)
-        note(st, `Sent ${money(data['payout-quote']?.sending_amount, asset)} on ${NETWORKS[o.network]} · ${h.slice(0, 10)}…`)
+        note(st, `Sent ${exact(data['payout-quote']?.deposit_amount, asset)} on ${NETWORKS[o.network]} · ${h.slice(0, 10)}…`)
         body = request(st, editsFor(st), h)
       }
       if (st.ui === 'kyc-start' && alt && fullKyc(user.country)) {
         // Sandbox: set the result instead of running the hosted flow.
         if (!(await call(MOCK_KYC, { customer_id: ID.payer, kyc_status: 'VERIFIED' }))) return
+        for (const a of st.also ?? []) if (!(await call(a))) return
         setBusy(false)
-        return setI(at('payer-verified'))
+        return setI(at(isUs(user.country) ? 'payer-agreements' : 'payer-verified'))
       }
+      for (const b of st.before ?? []) if (!(await call(b))) return
       if (!(await call(st, body))) return
-      if (st.id === 'payin-link') note(st, 'User linked their bank account on the hosted page. Your backend polls the bank list until it\'s VERIFIED.')
       for (const a of st.also ?? []) if (!(await call(a))) return
       if (st.ui === 'kyc-start' && alt) {
         // No PAYIN: fill the address with the market's sample.
@@ -872,7 +968,7 @@ export default function Demo() {
       return setI(i + 1)
     }
     // No Zapyd call: your app's own screens, the hosted KYC pages and user actions.
-    if (st.id === 'payin-link') note(st, 'User linked their bank account on the hosted page. Not an API call.')
+    if (st.id === 'payin-pay') note(st, `User sent ${paid}`)
     else if (st.id === 'signup') note(st, `${user.name} · ${user.email}. Kept by your app for now.`)
     else if (st.id === 'email-otp') note(st, 'Email verified by your app. Not a Zapyd call.')
     else if (st.hosted) note(st, `Hosted KYC · ${st.title} done, inside Zapyd's flow.`)
@@ -887,6 +983,10 @@ export default function Demo() {
       const res = webhook(st, c)
       setData((d) => ({ ...d, [st.id]: res }))
       push({ step: st, kind: 'event', res })
+      // Your server reads the final amount as soon as the webhook lands.
+      void (async () => {
+        for (const a of st.also ?? []) if (!(await call(a))) return
+      })()
     }, 1400)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -903,6 +1003,8 @@ export default function Demo() {
   // for this user: their own currency or a stablecoin as the source.
   const commit = (side: Side, code: string, method: string) => {
     const p: Opts = { ...o, ...pairFor(o, side, code) }
+    // The user was created for a standard payout to their own account.
+    if (p.dst === user.country.fiat) p.purpose = 'payout'
     if (coin(code)) p.network = method
     else if (side === 'src') p.payinMethod = method
     else p.rail = method
@@ -936,6 +1038,10 @@ export default function Demo() {
         return <KycStart {...common} country={user.country} />
       case 'kyc-pan':
         return <KycPan {...common} user={user} />
+      case 'kyc-ssn':
+        return <KycSsn {...common} />
+      case 'kyc-terms':
+        return <KycTerms {...common} />
       case 'kyc-doc':
         return <KycDoc {...common} country={user.country} doc={edits['kyc-doc']?.doc} onDoc={(doc) => setEdits((e) => ({ ...e, 'kyc-doc': { doc } }))} />
       case 'kyc-check':
@@ -1349,7 +1455,7 @@ function Phone(p: ScreenProps & { user: User; onUser: (u: Partial<User>) => void
           <span className="kcountry-text">
             <span className="kcountry-name">KYC country: {c.name}</span>
             <span className="kcountry-sub">
-              {fullKyc(c) ? `Full KYC. You can pay in ${m.fiat} and receive payouts.` : `Address only, no documents. You can receive ${m.fiat} payouts.`}
+              {fullKyc(c) ? `Full KYC. You can pay in ${m.fiat}${paysOut(c) ? ' and receive payouts' : ''}.` : `Address only, no documents. You can receive ${m.fiat} payouts.`}
             </span>
           </span>
         </div>
@@ -1364,7 +1470,7 @@ function Phone(p: ScreenProps & { user: User; onUser: (u: Partial<User>) => void
                 search: `${x.name} ${x.dial} ${x.fiat}`,
                 icon: <Flag c={x} size={28} />,
                 name: x.name,
-                sub: fullKyc(x) ? `Full KYC · ${x.fiat} payins and payouts` : `KYC data · ${x.fiat} payouts`,
+                sub: fullKyc(x) ? `Full KYC · ${x.fiat} payins${paysOut(x) ? ' and payouts' : ''}` : `KYC data · ${x.fiat} payouts`,
                 code: x.dial,
                 on: x.iso2 === c.iso2,
                 pick: () => {
@@ -1388,9 +1494,13 @@ const DOCS_BY_COUNTRY: Record<string, { name: string; desc: string; icon: string
   USD: [
     { name: 'Passport', desc: 'The photo page.', icon: 'book' },
     { name: "Driver's license", desc: 'Front and back.', icon: 'id-card' },
-    { name: 'State ID', desc: 'Front and back.', icon: 'id-card' },
+    { name: 'Residence permit', desc: 'Front and back.', icon: 'id-card' },
   ],
 }
+const US_EXTRA = [
+  { icon: 'shield', name: 'Social Security number', desc: 'Your 9-digit tax ID' },
+  { icon: 'map-pin', name: 'Proof of address', desc: 'A utility bill or bank statement' },
+]
 const docsFor = (c: Country) => DOCS_BY_COUNTRY[c.fiat] ?? DOCS_BY_COUNTRY.USD
 
 function KycStart(p: ScreenProps & { country: Country }) {
@@ -1399,6 +1509,7 @@ function KycStart(p: ScreenProps & { country: Country }) {
   const needs = full
     ? [
         ...(c.fiat === 'INR' ? [{ icon: 'id-card', name: 'PAN', desc: 'Your Permanent Account Number' }] : []),
+        ...(isUs(c) ? US_EXTRA : []),
         { icon: 'book', name: 'Identity document', desc: docsFor(c).map((d) => d.name).join(' or ') },
         { icon: 'user-round', name: 'Selfie', desc: 'A quick liveness check' },
       ]
@@ -1438,6 +1549,60 @@ function KycStart(p: ScreenProps & { country: Country }) {
         </button>
       </div>
     </form>
+  )
+}
+
+// The hosted flow collects both; your app never sees them.
+function KycSsn(p: ScreenProps) {
+  const [ssn, setSsn] = useState('123-45-6789')
+  const [file, setFile] = useState(false)
+  const ok = /^\d{3}-?\d{2}-?\d{4}$/.test(ssn)
+  return (
+    <Frame title="Tax ID and address" sub="Required to open an account in the United States." cta="Continue" ok={ok && file} onNext={() => p.onNext()}>
+      <Field label="Social Security number" value={ssn} onChange={setSsn} hint="9 digits" placeholder="123-45-6789" inputMode="numeric" mono valid={ok} />
+      <div className="kfield">
+        <span className="klabel">Proof of address</span>
+        <button type="button" aria-pressed={file} className={`kdoc kdoc-pick${file ? ' on' : ''}`} onClick={() => setFile(!file)}>
+          <span className="kdoc-tile">
+            <Icon name={file ? 'check' : 'upload'} size={20} />
+          </span>
+          <span className="kdoc-text">
+            <span className="kdoc-name">{file ? 'utility-bill.pdf' : 'Add a document'}</span>
+            <span className="kdoc-desc">{file ? 'Added. Tap to remove.' : 'A utility bill or bank statement'}</span>
+          </span>
+        </button>
+      </div>
+    </Frame>
+  )
+}
+
+// Your own screen: the documents come from `account_setup.documents`.
+function KycTerms(p: ScreenProps) {
+  const [ok, setOk] = useState(false)
+  const docs = (p.c.data['payer-details']?.account_setup.documents ?? []) as { key: string; title: string }[]
+  return (
+    <Frame title="Review the agreements" sub="Read and accept these to open your account." cta="Accept and continue" ok={ok} busy={p.busy} onNext={() => p.onNext()}>
+      <div className="kdocs">
+        {docs.map((d) => (
+          <div key={d.key} className="kdoc">
+            <span className="kdoc-tile">
+              <Icon name="file-invoice" size={20} />
+            </span>
+            <span className="kdoc-text">
+              <span className="kdoc-name">{d.title}</span>
+            </span>
+            <Icon name="external" size={14} />
+          </div>
+        ))}
+      </div>
+      <label className="ktos">
+        <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+        <span className="kbox" aria-hidden="true">
+          <Icon name="check" size={12} />
+        </span>
+        <span>I have read and accept the agreements.</span>
+      </label>
+    </Frame>
   )
 }
 
@@ -1930,6 +2095,12 @@ function QrCard({ value, label, logo, hint }: { value: string; label: string; lo
   )
 }
 
+// What the user needs for their method: wires have their own routing number.
+const depositRows = (d: Json, method: string): [string, string][] =>
+  Object.entries(d)
+    .filter(([k]) => k !== 'rails' && k !== (method === 'WIRE' ? 'routing_number' : 'wire_routing_number'))
+    .map(([k, v]) => [label(k), v && typeof v === 'object' ? Object.values(v).join(', ') : String(v)])
+
 // ---------------------------------------------------------------- flow screens
 
 function FlowScreen(p: { st: Step; c: Ctx; busy: boolean; edits: Record<string, string>; onEdit: (k: string, v: string) => void; onRun: () => void; hash: string }) {
@@ -2047,22 +2218,23 @@ function FlowScreen(p: { st: Step; c: Ctx; busy: boolean; edits: Record<string, 
               {payinQ.deposit_instructions?.deep_link && (
                 <QrCard value={payinQ.deposit_instructions.deep_link} label="Pay with any UPI app" hint="Scan, or open the link on this phone" />
               )}
-              {payinQ.deposit_instructions && (
+              {!payinQ.deposit_instructions.deep_link && (
                 <div className="kfield">
-                  <span className="klabel">{c.o.payinMethod === 'UPI' ? 'Or pay to' : 'Transfer to'}</span>
-                  <Rows rows={Object.entries(payinQ.deposit_instructions as Json).filter(([k]) => k !== 'ios_checkout_link' && k !== 'deep_link').map(([k, v]) => [label(k), String(v)])} />
+                  <span className="klabel">Transfer to</span>
+                  <Rows rows={depositRows(payinQ.deposit_instructions, c.o.payinMethod)} />
                 </div>
               )}
               {fieldsEl}
             </>
           )}
-          {(st.id === 'payout-balance' || st.id === 'payout-initiate') && <QuoteSummary q={payoutQ} payin={false} />}
+          {st.id === 'payout-initiate' && <QuoteSummary q={payoutQ} payin={false} />}
           {st.id === 'payout-initiate' && c.data['payout-balance'] && (
-            <Rows rows={[['Available balance', money(c.data['payout-balance'].available_balance[c.asset], c.asset)]]} />
+            <Rows rows={[['Available balance', money((c.data['payout-balance'].balances as Json[]).find((b) => b.currency === c.asset)?.available, c.asset)]]} />
           )}
           {st.id === 'payout-send' && payoutQ && (
             <>
               <QrCard value={payoutQ.wallet_address} label={`To this ${net} address`} logo={<Icon name={`net:${c.o.network}`} size={28} />} hint={`${c.asset} on ${net} only`} />
+              <Rows rows={[['Send exactly', exact(payoutQ.deposit_amount, c.asset)]]} />
               <QuoteSummary q={payoutQ} payin={false} />
             </>
           )}

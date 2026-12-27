@@ -6,7 +6,7 @@
    "country": "Bangladesh",
    "flag": "🇧🇩",
    "alpha3": "BGD",
-   "guide": "/guides/country-guides/geographies",
+   "guide": "/guides/country-guides/bangladesh/overview",
    "address": [
     "street",
     "city",
@@ -136,7 +136,7 @@
    "rails": [
     {
      "method": "WIRE",
-     "payment_method": "BANK_TRANSFER",
+     "payment_method": "WIRE",
      "identifiers": [
       "account_holder_name",
       "account_number"
@@ -180,6 +180,7 @@
     }
    },
    "onboarding": "standard",
+   "remittance_only": true,
    "remitter": {
     "first_name": "Siva",
     "last_name": "Raj",
@@ -210,7 +211,7 @@
    "country": "Indonesia",
    "flag": "🇮🇩",
    "alpha3": "IDN",
-   "guide": "/guides/country-guides/geographies",
+   "guide": "/guides/country-guides/indonesia/overview",
    "address": [
     "street",
     "city",
@@ -270,7 +271,7 @@
    "rails": [
     {
      "method": "ACCOUNT_DETAILS",
-     "payment_method": "BANK_TRANSFER",
+     "payment_method": "ACCOUNT_DETAILS",
      "identifiers": [
       "account_holder_name",
       "account_number",
@@ -356,7 +357,7 @@
    "rails": [
     {
      "method": "PESONET",
-     "payment_method": "BANK_TRANSFER",
+     "payment_method": "PESONET",
      "identifiers": [
       "account_holder_name",
       "bank_name",
@@ -376,7 +377,7 @@
     },
     {
      "method": "INSTAPAY",
-     "payment_method": "BANK_TRANSFER",
+     "payment_method": "INSTAPAY",
      "identifiers": [
       "account_holder_name",
       "bank_name",
@@ -406,18 +407,21 @@
    "address": [],
    "payin": {
     "methods": [
-     "ACH_PULL",
+     "ACH",
      "WIRE",
-     "RTP"
+     "FEDNOW"
     ],
     "reference": "optional",
     "kyc": [
      "sdk"
     ],
     "customer": {
+     "capabilities": [
+      "PAYIN"
+     ],
      "client_reference_id": "user-001",
      "full_name": "Jane Doe",
-     "dob": "1990-01-15",
+     "email": "jane@yourcompany.com",
      "alpha_3_country_code": "USA"
     }
    },
@@ -429,7 +433,7 @@
    "country": "Vietnam",
    "flag": "🇻🇳",
    "alpha3": "VNM",
-   "guide": "/guides/country-guides/geographies",
+   "guide": "/guides/country-guides/vietnam/overview",
    "address": [
     "street",
     "city",
@@ -489,7 +493,7 @@
    "rails": [
     {
      "method": "ACCOUNT_DETAILS",
-     "payment_method": "BANK_TRANSFER",
+     "payment_method": "ACCOUNT_DETAILS",
      "identifiers": [
       "account_holder_name",
       "account_number",

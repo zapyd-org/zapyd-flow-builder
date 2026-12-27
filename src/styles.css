@@ -484,6 +484,7 @@ button.row:hover { background: var(--gray-50); }
 .verb { font-weight: 600; margin-right: 4px; }
 .verb-POST { color: var(--green-text); }
 .verb-GET { color: var(--blue); }
+.verb-PATCH { color: var(--orange-text); }
 .icon-btn { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--gray-500); transition-property: background-color, color, scale; transition-duration: 150ms; }
 .icon-btn:hover { background: var(--gray-100); color: var(--gray-900); text-decoration: none; }
 .block pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 20px; color: var(--gray-700); }
