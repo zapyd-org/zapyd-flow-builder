@@ -12,12 +12,12 @@ const EMBED = params.has('embed')
 // that makes each one worth a shortcut.
 const POPULAR: { o: Partial<Opts> & { src: string; dst: string }; note: string }[] = [
   { o: { src: 'INR', dst: 'USDC', network: 'polygon', payinMethod: 'UPI' }, note: 'UPI' },
-  { o: { src: 'USD', dst: 'USDC', network: 'polygon', payinMethod: 'ACH_PULL' }, note: 'ACH' },
-  { o: { src: 'USDC', dst: 'INR', network: 'polygon', rail: 'ACCOUNT_DETAILS' }, note: 'IMPS' },
+  { o: { src: 'USD', dst: 'USDC', network: 'polygon', payinMethod: 'ACH' }, note: 'ACH' },
+  { o: { src: 'USDC', dst: 'INR', network: 'polygon', rail: 'ACCOUNT_DETAILS' }, note: 'Remittance' },
   { o: { src: 'USDC', dst: 'BDT', network: 'solana' }, note: 'Mobile wallet' },
   { o: { src: 'USDC', dst: 'VND', network: 'ethereum', purpose: 'remittance' }, note: 'Remittance' },
-  { o: { src: 'USDC', dst: 'PHP', funding: 'prefunded' }, note: 'Prefunded' },
-  { o: { src: 'USD', dst: 'INR', payinMethod: 'WIRE', purpose: 'remittance' }, note: 'RDA' },
+  { o: { src: 'USDC', dst: 'PHP', funding: 'prefunded', convert: 'ahead' }, note: 'Convert' },
+  { o: { src: 'USD', dst: 'INR', payinMethod: 'WIRE' }, note: 'Remittance' },
 ]
 
 function readHash(): Opts {
@@ -115,8 +115,8 @@ export default function App() {
 
         <section className="cfg route" aria-label="Route">
           <Endpoint label="From" side="src" opts={opts} code={opts.src} method={methodOf(opts, 'src')} onCommit={commit} />
-          {(!market(opts.dst) || market(opts.dst)!.payin) && (
-            <button className="route-swap" aria-label="Swap source and destination" title="Swap source and destination" onClick={() => set({ src: opts.dst, dst: opts.src, kyc: 'sharing' })}>
+          {(!market(opts.dst) || market(opts.dst)!.payin) && kindOf({ src: opts.dst, dst: opts.src }) !== 'unsupported' && (
+            <button className="route-swap" aria-label="Swap source and destination" title="Swap source and destination" onClick={() => set({ ...pairFor(opts, 'src', opts.dst), kyc: 'sharing' })}>
               <Icon name="swap" size={12} />
             </button>
           )}
@@ -145,6 +145,17 @@ export default function App() {
                 items={[
                   { value: 'jit', label: 'Per order', sub: 'Send crypto for each payout' },
                   { value: 'prefunded', label: 'Prefunded', sub: 'Each payout debits a balance you top up' },
+                ]}
+              />
+            )}
+            {c.convert && (
+              <Setting
+                title="Convert"
+                value={opts.convert}
+                onChange={(v) => set({ convert: v as Opts['convert'] })}
+                items={[
+                  { value: 'auto', label: 'Automatic', sub: 'Zapyd converts what the payout needs when you initiate' },
+                  { value: 'ahead', label: 'Ahead', sub: `Convert ${opts.src === 'USDC' ? opts.src : opts.bridge} to a ${opts.dst} balance first, then pay out from it` },
                 ]}
               />
             )}

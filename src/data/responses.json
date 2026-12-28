@@ -4,61 +4,25 @@
     "message": "Success",
     "data": {
       "url": "https://app.zapyd.com/kyc?kyc_id=977c8923-3818-4880-bfbf-65436635ea91",
-      "is_mocked": true
+      "is_mocked": true,
+      "kyc_id": "977c8923-3818-4880-bfbf-65436635ea91"
     }
   },
   "/kyc/configuration": {
     "status": true,
     "message": "Success",
     "data": {
-      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
       "country": "IND",
       "capabilities": [
-        "PAYOUT"
+        "REMITTANCE_PAYOUT"
       ],
       "requirements": {
-        "PAYOUT": {
+        "REMITTANCE_PAYOUT": {
           "kyc": {
             "method": "DATA",
             "fields": {
               "tax_number": {
-                "required": true
-              },
-              "income_range": {
-                "required": true,
-                "choices": [
-                  "<10L",
-                  "10L-15L",
-                  "15L-20L",
-                  "20L-25L",
-                  "25L-50L",
-                  ">50L"
-                ]
-              },
-              "profession": {
-                "required": true,
-                "choices": [
-                  "Private Sector Employee",
-                  "Self-Employed / Freelancer",
-                  "Student",
-                  "Other"
-                ]
-              },
-              "document_type": {
-                "required": false,
-                "choices": [
-                  "ONLY_PAN",
-                  "GOVT_ID",
-                  "PASSPORT"
-                ]
-              },
-              "document_front_image_url": {
-                "required": false
-              },
-              "document_back_image_url": {
-                "required": false
-              },
-              "full_address": {
                 "required": false
               }
             }
@@ -68,16 +32,84 @@
             "default_method": "ACCOUNT_DETAILS",
             "methods": {
               "ACCOUNT_DETAILS": {
+                "label": "Bank account",
                 "identifiers": [
                   "account_number",
                   "ifsc"
                 ],
+                "optional_identifiers": [],
                 "beneficiary_identifiers": []
               }
+            }
+          },
+          "field_schema": {
+            "tax_number": {
+              "label": "Tax number",
+              "type": "string",
+              "required": false
+            },
+            "account_number": {
+              "label": "Account number",
+              "type": "string",
+              "required": true
+            },
+            "ifsc": {
+              "label": "IFSC code",
+              "type": "string",
+              "required": true
             }
           }
         }
       }
+    }
+  },
+  "/kyc/details": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "status": "UNVERIFIED",
+      "capabilities": [
+        "PAYIN"
+      ],
+      "account_setup": {
+        "status": "AWAITING_KYC",
+        "ready": false,
+        "agreements_accepted": false,
+        "agreements_accepted_at": null,
+        "action_required": false,
+        "action_url": null,
+        "rfi": null,
+        "documents": [
+          {
+            "key": "terms_of_service",
+            "title": "Terms of service",
+            "url": "https://example.com/terms"
+          },
+          {
+            "key": "privacy_policy",
+            "title": "Privacy policy",
+            "url": "https://example.com/privacy"
+          },
+          {
+            "key": "e_sign",
+            "title": "Electronic signature consent",
+            "url": "https://example.com/e-sign"
+          }
+        ]
+      }
+    }
+  },
+  "/kyc/update-kyc-additional-info": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "status": "PROCESSING",
+      "failure_reason": null,
+      "capabilities": [
+        "PAYIN"
+      ]
     }
   },
   "/kyc/add-data": {
@@ -86,6 +118,19 @@
     "data": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
       "status": "PROCESSING",
+      "failure_reason": null,
+      "capabilities": [
+        "PAYIN",
+        "PAYOUT"
+      ]
+    }
+  },
+  "/kyc/mock-kyc-status": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "status": "VERIFIED",
       "failure_reason": null,
       "capabilities": [
         "PAYIN",
@@ -110,9 +155,34 @@
       "city": "Sydney",
       "address_line": "1 George Street",
       "source_of_funds": "salary",
+      "gender": "male",
+      "occupation": "Engineer",
+      "state": "New South Wales",
+      "postal_code": "2000",
+      "id_issued_country": "IND",
       "document_type": "PASSPORT",
       "status": "VERIFIED",
       "created_at": "2026-09-30T10:00:00+00:00"
+    }
+  },
+  "/customer/create": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "client_reference_id": "test123",
+      "full_name": "John Doe",
+      "email": "john@example.com",
+      "phone": "+919911002211",
+      "country": "IND",
+      "type": "INDIVIDUAL",
+      "status": "UNVERIFIED",
+      "failure_reason": null,
+      "document_type": "AADHAAR",
+      "capabilities": [
+        "PAYIN",
+        "PAYOUT"
+      ]
     }
   },
   "/bank/create": {
@@ -150,11 +220,89 @@
     "status": true,
     "message": "Success",
     "data": {
-      "wallet_address": "TQ5NQvxrJ3W4bGMMk9mWyuKq2aDbDqvXyZ",
-      "network": "tron",
-      "available_balance": {
-        "USDT": "15000.5"
-      }
+      "wallet_address": "YOUR_ZAPYD_DEPOSIT_ADDRESS",
+      "network": "SOLANA",
+      "balances": [
+        {
+          "currency": "USDT",
+          "available": "15000.00",
+          "held": "0.00"
+        },
+        {
+          "currency": "USDC",
+          "available": "0.00",
+          "held": "0.00"
+        },
+        {
+          "currency": "INR",
+          "available": "0.00",
+          "held": "0.00"
+        }
+      ]
+    }
+  },
+  "/payout/quotation": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "59bf60c3-e9af-40a7-9d5c-2a1aa191e769",
+      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
+      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
+      "asset": "USDT",
+      "fiat": "PHP",
+      "network": "polygon",
+      "sending_amount": 60,
+      "deposit_amount": 60.0042,
+      "rate": 57.1,
+      "receiving_amount": 3426,
+      "fees": {
+        "client_fee_fiat": 0,
+        "client_fee_crypto": 0,
+        "client_gst_fiat": 0,
+        "client_gst_crypto": 0,
+        "zapyd_fee": 0,
+        "zapyd_gst": 0,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "tds": 0,
+        "gross_effective_exchange_rate": 57.1
+      },
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+      "created_at": "2026-12-28T05:00:00Z",
+      "expiry_time": "2026-12-28T05:10:00Z"
+    }
+  },
+  "/payout/initiate": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "b3f1c2d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "quotation_id": "59bf60c3-e9af-40a7-9d5c-2a1aa191e769",
+      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
+      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
+      "asset": "USDT",
+      "network": "polygon",
+      "fiat": "PHP",
+      "sending_amount": 60,
+      "rate": 57.1,
+      "receiving_amount": 3426,
+      "client_reference_id": "payout-ref-001",
+      "fees": {
+        "client_fee_fiat": 0,
+        "client_fee_crypto": 0,
+        "client_gst_fiat": 0,
+        "client_gst_crypto": 0,
+        "zapyd_fee": 0,
+        "zapyd_gst": 0,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "tds": 0,
+        "gross_effective_exchange_rate": 57.1
+      },
+      "status": "PROCESSING",
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+      "transaction_hash": "0x9f2c3b1a7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+      "created_at": "2026-12-28T05:00:00Z"
     }
   },
   "/remittance-payout/quotation": {
@@ -167,25 +315,26 @@
       "remitter_id": "e14fa86f-2a5e-437a-a031-949c68ade933",
       "asset": "USDT",
       "fiat": "INR",
-      "network": "tron",
-      "sending_amount": "60.00",
-      "rate": "85.00",
-      "receiving_amount": "5100.00",
+      "network": "polygon",
+      "sending_amount": 60,
+      "deposit_amount": 60.0042,
+      "rate": 85,
+      "receiving_amount": 5100,
       "fees": {
-        "client_fee_fiat": "0.00",
-        "client_fee_crypto": "0.00",
-        "client_gst_fiat": "0.00",
-        "client_gst_crypto": "0.00",
-        "zapyd_fee": "0.00",
-        "zapyd_gst": "0.00",
-        "pg_fee": "0.00",
-        "pg_gst": "0.00",
-        "tds": "0.00",
-        "gross_effective_exchange_rate": "85.00"
+        "client_fee_fiat": 0,
+        "client_fee_crypto": 0,
+        "client_gst_fiat": 0,
+        "client_gst_crypto": 0,
+        "zapyd_fee": 0,
+        "zapyd_gst": 0,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "tds": 0,
+        "gross_effective_exchange_rate": 85
       },
-      "wallet_address": "TXqH4MnDw46f3yyrRwau3JF92Y1ie3pAXf",
-      "created_at": "2026-09-30T10:00:00Z",
-      "expiry_time": "2026-09-30T10:10:00Z"
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+      "created_at": "2026-12-28T05:00:00Z",
+      "expiry_time": "2026-12-28T05:10:00Z"
     }
   },
   "/remittance-payout/initiate": {
@@ -198,209 +347,191 @@
       "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
       "remitter_id": "e14fa86f-2a5e-437a-a031-949c68ade933",
       "asset": "USDT",
-      "network": "tron",
+      "network": "polygon",
       "fiat": "INR",
-      "rate": "85.00",
-      "sending_amount": "60.00",
-      "receiving_amount": "5100.00",
+      "sending_amount": 60,
+      "rate": 85,
+      "receiving_amount": 5100,
       "client_reference_id": "payout-ref-001",
       "fees": {
-        "client_fee_fiat": "0.00",
-        "client_fee_crypto": "0.00",
-        "client_gst_fiat": "0.00",
-        "client_gst_crypto": "0.00",
-        "zapyd_fee": "0.00",
-        "zapyd_gst": "0.00",
-        "pg_fee": "0.00",
-        "pg_gst": "0.00",
-        "tds": "0.00",
-        "gross_effective_exchange_rate": "85.00"
+        "client_fee_fiat": 0,
+        "client_fee_crypto": 0,
+        "client_gst_fiat": 0,
+        "client_gst_crypto": 0,
+        "zapyd_fee": 0,
+        "zapyd_gst": 0,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "tds": 0,
+        "gross_effective_exchange_rate": 85
       },
       "status": "PROCESSING",
-      "wallet_address": "TXqH4MnDw46f3yyrRwau3JF92Y1ie3pAXf",
-      "transaction_hash": "0x9f2c\u2026",
-      "created_at": "2026-09-30T10:00:00Z"
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+      "transaction_hash": "0x9f2c3b1a7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+      "created_at": "2026-12-28T05:00:00Z"
     }
   },
   "/payin/quotation": {
     "status": true,
     "message": "Success",
     "data": {
-      "id": "6a1c0e7e-2b53-4f7e-9d2f-6d6e2b1c9a10",
-      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
-      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
-      "asset": "USDT",
+      "id": "da43453c-f854-42ac-9a1e-619b37060bbc",
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "bank_id": null,
+      "asset": "USDC",
       "fiat": "INR",
-      "network": "tron",
+      "network": "POLYGON",
       "payment_method": "IMPS",
-      "sending_amount": "10000.00",
-      "rate": "91.91",
-      "receiving_amount": "108.80",
+      "sending_amount": 10000,
+      "rate": 91.91,
+      "receiving_amount": 107.51,
       "fees": {
-        "client_fee_fiat": 450.0,
-        "client_fee_crypto": 5,
-        "zapyd_fee": 450.0,
-        "pg_fee": 18.0,
-        "client_gst_fiat": 81.0,
-        "client_gst_crypto": 0.9,
-        "zapyd_gst": 81.0,
-        "pg_gst": 81.0,
-        "tds": 889.17,
-        "gross_effective_exchange_rate": 88.92
+        "client_fee_fiat": 50,
+        "client_fee_crypto": 0.54,
+        "client_gst_fiat": 9,
+        "client_gst_crypto": 0.09,
+        "zapyd_fee": 50,
+        "zapyd_gst": 9,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "platform_fee": 118,
+        "network_fee": 0,
+        "total_fee": 118,
+        "tds": 0,
+        "gross_effective_exchange_rate": 93.01
       },
       "deposit_instructions": {
-        "account_number": "1234567890",
-        "ifsc": "SBIN0000001",
-        "account_name": "Sandbox Technologies Pvt Ltd",
-        "deep_link": "upi://pay?pa=testing-payin@ybl&am=1000",
-        "ios_checkout_link": "https://pay.google.com/upi/deeplink?pa=testing-payin@ybl&am=1000"
+        "account_number": "122914920",
+        "ifsc": "SANDBOX0000001",
+        "account_name": "SANDBOX TECHNOLOGIES PVT LTD"
       },
-      "created_at": "2026-09-30T10:00:00Z",
-      "expiry_time": "2026-09-30T10:10:00Z"
+      "created_at": "2026-12-28T10:00:00.000Z",
+      "expiry_time": "2026-12-28T10:10:00.000Z"
+    }
+  },
+  "/payin/quotation:USD": {
+    "status": true,
+    "message": "Success",
+    "data": {
+      "id": "da43453c-f854-42ac-9a1e-619b37060bbc",
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "bank_id": null,
+      "asset": "USDC",
+      "fiat": "USD",
+      "network": "POLYGON",
+      "payment_method": "ACH",
+      "sending_amount": 1000,
+      "rate": 1,
+      "receiving_amount": 1000,
+      "fees": {
+        "client_fee_fiat": 0,
+        "client_fee_crypto": 0,
+        "zapyd_fee": 0,
+        "platform_fee": 0,
+        "network_fee": 0,
+        "pg_fee": 0,
+        "total_fee": 0,
+        "gross_effective_exchange_rate": 1
+      },
+      "deposit_instructions": {
+        "bank_name": "Example Bank",
+        "bank_address": {
+          "street1": "1 Bank St",
+          "city": "Example City"
+        },
+        "account_holder_name": "Jane Doe",
+        "account_number": "123456789012",
+        "routing_number": "123456789",
+        "wire_routing_number": "987654321",
+        "account_type": "checking",
+        "reference": "ABC123"
+      },
+      "created_at": "2026-12-28T10:00:00.000Z",
+      "expiry_time": "2026-12-28T10:10:00.000Z"
     }
   },
   "/payin/initiate": {
     "status": true,
     "message": "Success",
     "data": {
-      "id": "6a1c0e7e-2b53-4f7e-9d2f-6d6e2b1c9a10",
-      "quotation_id": "2e104290-07c8-49f1-a5ca-0d27f0078f8a",
-      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
-      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
-      "asset": "USDT",
+      "id": "8d1f1f8e-52f0-4c8e-a2c5-3b7a6c1f9d20",
+      "quotation_id": "da43453c-f854-42ac-9a1e-619b37060bbc",
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "client_reference_id": "payin-001",
+      "bank_id": null,
+      "asset": "USDC",
       "fiat": "INR",
-      "network": "tron",
+      "network": "POLYGON",
       "payment_method": "IMPS",
-      "sending_amount": "10000.00",
-      "rate": "91.91",
-      "receiving_amount": "108.80",
-      "fees": {
-        "client_fee_fiat": 450.0,
-        "client_fee_crypto": 5,
-        "zapyd_fee": 450.0,
-        "pg_fee": 18.0,
-        "client_gst_fiat": 81.0,
-        "client_gst_crypto": 0.9,
-        "zapyd_gst": 81.0,
-        "pg_gst": 81.0,
-        "tds": 889.17,
-        "gross_effective_exchange_rate": 88.92
-      },
-      "client_reference_id": "payin-ref-001",
-      "wallet_address": "TXqH4MnDw46f3yyrRwau3JF92Y1ie3pAXf",
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
       "transaction_reference_id": "412345678901",
       "status": "PROCESSING",
+      "sending_amount": 10000,
+      "receiving_amount": 107.51,
+      "rate": 91.91,
+      "fees": {
+        "client_fee_fiat": 50,
+        "client_fee_crypto": 0.54,
+        "client_gst_fiat": 9,
+        "client_gst_crypto": 0.09,
+        "zapyd_fee": 50,
+        "zapyd_gst": 9,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "platform_fee": 118,
+        "network_fee": 0,
+        "total_fee": 118,
+        "tds": 0,
+        "gross_effective_exchange_rate": 93.01
+      },
       "deposit_instructions": {
-        "account_number": "1234567890",
-        "ifsc": "SBIN0000001",
-        "account_name": "Sandbox Technologies Pvt Ltd",
-        "deep_link": "upi://pay?pa=testing-payin@ybl&am=1000",
-        "ios_checkout_link": "https://pay.google.com/upi/deeplink?pa=testing-payin@ybl&am=1000"
+        "account_number": "122914920",
+        "ifsc": "SANDBOX0000001",
+        "account_name": "SANDBOX TECHNOLOGIES PVT LTD"
       },
-      "created_at": "2026-09-30T10:00:00Z"
+      "created_at": "2026-12-28T10:05:00.000000Z"
     }
   },
-  "/payout/quotation": {
+  "/payin/order": {
     "status": true,
     "message": "Success",
     "data": {
-      "id": "59bf60c3-e9af-40a7-9d5c-2a1aa191e769",
-      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
-      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
-      "asset": "USDT",
+      "id": "8d1f1f8e-52f0-4c8e-a2c5-3b7a6c1f9d20",
+      "quotation_id": "da43453c-f854-42ac-9a1e-619b37060bbc",
+      "customer_id": "075986f3-282b-4555-bfcd-fad973e32596",
+      "bank_id": null,
+      "client_reference_id": "payin-001",
+      "asset": "USDC",
       "fiat": "INR",
-      "network": "tron",
-      "sending_amount": "60.00",
-      "rate": "85.00",
-      "receiving_amount": "5100.00",
+      "network": "POLYGON",
+      "payment_method": "IMPS",
+      "rate": 91.91,
+      "sending_amount": 10000,
+      "receiving_amount": 107.51,
+      "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
       "fees": {
-        "client_fee_fiat": "0.00",
-        "client_fee_crypto": "0.00",
-        "client_gst_fiat": "0.00",
-        "client_gst_crypto": "0.00",
-        "zapyd_fee": "0.00",
-        "zapyd_gst": "0.00",
-        "pg_fee": "0.00",
-        "pg_gst": "0.00",
-        "tds": "0.00",
-        "gross_effective_exchange_rate": "85.00"
+        "client_fee_fiat": 50,
+        "client_fee_crypto": 0.54,
+        "client_gst_fiat": 9,
+        "client_gst_crypto": 0.09,
+        "zapyd_fee": 50,
+        "zapyd_gst": 9,
+        "pg_fee": 0,
+        "pg_gst": 0,
+        "platform_fee": 118,
+        "network_fee": 0,
+        "total_fee": 118,
+        "tds": 0,
+        "gross_effective_exchange_rate": 93.01
       },
-      "wallet_address": "TXqH4MnDw46f3yyrRwau3JF92Y1ie3pAXf",
-      "created_at": "2026-09-30T10:00:00Z",
-      "expiry_time": "2026-09-30T10:10:00Z"
-    }
-  },
-  "/payout/initiate": {
-    "status": true,
-    "message": "Success",
-    "data": {
-      "id": "b3f1c2d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-      "quotation_id": "59bf60c3-e9af-40a7-9d5c-2a1aa191e769",
-      "customer_id": "84737c7d-7b62-4204-80d6-80f6ecb3ceb4",
-      "bank_id": "cab47575-bbcb-4294-81a3-30774104f3b6",
-      "asset": "USDT",
-      "network": "tron",
-      "fiat": "INR",
-      "rate": "85.00",
-      "sending_amount": "60.00",
-      "receiving_amount": "5100.00",
-      "client_reference_id": "payout-ref-001",
-      "fees": {
-        "client_fee_fiat": "0.00",
-        "client_fee_crypto": "0.00",
-        "client_gst_fiat": "0.00",
-        "client_gst_crypto": "0.00",
-        "zapyd_fee": "0.00",
-        "zapyd_gst": "0.00",
-        "pg_fee": "0.00",
-        "pg_gst": "0.00",
-        "tds": "0.00",
-        "gross_effective_exchange_rate": "85.00"
-      },
-      "status": "PROCESSING",
-      "wallet_address": "TXqH4MnDw46f3yyrRwau3JF92Y1ie3pAXf",
-      "transaction_hash": "0x9f2c\u2026",
-      "created_at": "2026-09-30T10:00:00Z"
-    }
-  },
-  "/customer/create": {
-    "status": true,
-    "message": "Success",
-    "data": {
-      "id": "550e8400-e29b-41d4-a716-446655440000",
-      "client_reference_id": "test123",
-      "full_name": "John Doe",
-      "email": "john@example.com",
-      "phone": "+919911002211",
-      "country": "IND",
-      "type": "INDIVIDUAL",
-      "status": "UNVERIFIED",
-      "failure_reason": null,
-      "document_type": "AADHAAR",
-      "capabilities": [
-        "PAYIN",
-        "PAYOUT"
-      ]
-    }
-  },
-  "/kyc/mock-kyc-status": {
-    "status": true,
-    "message": "Success",
-    "data": {
-      "id": "550e8400-e29b-41d4-a716-446655440000",
-      "status": "VERIFIED",
-      "failure_reason": null,
-      "capabilities": [
-        "PAYIN",
-        "PAYOUT"
-      ]
-    }
-  },
-  "/bank/generate-link": {
-    "status": true,
-    "message": "Success",
-    "data": {
-      "widget_url": "https://link.example.com/session/7f3c2a9e"
+      "transaction_reference_id": "412345678901",
+      "status": "SUCCESS",
+      "failure_reason": "",
+      "refund_reason": "",
+      "created_at": "2026-12-28T10:05:00.000000Z",
+      "updated_at": "2026-12-28T10:09:00.000000Z",
+      "hold_reason": null,
+      "rfi": null
     }
   }
 }

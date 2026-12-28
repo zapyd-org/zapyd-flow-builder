@@ -31,6 +31,8 @@ export interface Market {
     customer: Record<string, string>
   }
   onboarding?: 'standard' | 'payout-only'
+  // Takes no standard payout: an INR quotation outside remittance is refused.
+  remittance_only?: boolean
   sample?: {
     name: string
     // Extra customer/create fields the market needs: email and phone outside India.
@@ -67,6 +69,8 @@ export interface Opts {
   purpose: 'payout' | 'remittance'
   kyc: Kyc
   bridge: string
+  // Prefunded only: Zapyd converts a shortfall when you initiate, or you convert ahead of time.
+  convert: 'auto' | 'ahead'
 }
 
 export const DEFAULTS: Opts = {
@@ -79,6 +83,7 @@ export const DEFAULTS: Opts = {
   purpose: 'payout',
   kyc: 'sharing',
   bridge: 'USDC',
+  convert: 'auto',
 }
 
 export const NETWORKS: Record<string, string> = {
@@ -104,11 +109,15 @@ export interface Choices {
   rails: { method: string; disabled?: string }[]
   kyc: Kyc[]
   funding: boolean
-  // A standard payout or a remittance payout, in every payout market and from
-  // any source. The remittance sender is a remitter from kyc/remitter/create.
+  // A standard payout or a remittance payout, from any source. Off where only
+  // one applies: India takes remittance payouts only.
   payoutApi: boolean
+  convert: boolean
   bridge: boolean
 }
+
+// Zapyd can't verify a per-order transfer on Tron.
+const noTron = (payout: boolean, o: Pick<Opts, 'funding'>) => payout && o.funding === 'jit'
 
 export function choices(o: Opts): Choices {
   const s = market(o.src)
@@ -117,17 +126,18 @@ export function choices(o: Opts): Choices {
   const kyc: Kyc[] = []
   if (s?.payin) kyc.push(...s.payin.kyc)
   return {
-    networks: coin(asset)?.networks ?? [],
+    networks: (coin(asset)?.networks ?? []).filter((n) => !noTron(!!d, o) || n !== 'tron'),
     payinMethods: s?.payin?.methods ?? [],
     rails: (d?.rails ?? []).map((r) => ({ method: r.method })),
     kyc: [...new Set(kyc)],
     funding: !!d,
-    payoutApi: !!d && s?.fiat !== d.fiat,
+    payoutApi: !!d && s?.fiat !== d.fiat && !d.remittance_only,
+    convert: !!d && o.funding === 'prefunded',
     bridge: !!(s && d),
   }
 }
 
-// The two payout APIs, offered in every payout market.
+// The two payout APIs, offered in every payout market except India (remittance only).
 export const PAYOUT_API: { value: Opts['purpose']; label: string; sub: string }[] = [
   { value: 'payout', label: 'Standard', sub: 'Standard payout to a PAYOUT beneficiary' },
   { value: 'remittance', label: 'Remittance', sub: 'Remittance payout to a REMITTANCE_PAYOUT beneficiary, on behalf of a sender' },
@@ -136,9 +146,16 @@ export const PAYOUT_API: { value: Opts['purpose']; label: string; sub: string }[
 // Snap options that don't fit the current source and destination.
 export function normalize(o: Opts): Opts {
   const n = { ...o }
+  // USD payins settle in USDC only.
+  if (n.src === 'USD' && coin(n.dst)) n.dst = 'USDC'
+  if (n.funding !== 'prefunded') n.funding = 'jit'
+  if (n.purpose !== 'remittance') n.purpose = 'payout'
+  if (n.convert !== 'ahead') n.convert = 'auto'
   const c = choices(n)
   if (!c.payinMethods.includes(n.payinMethod)) n.payinMethod = c.payinMethods[0] ?? ''
-  if (!c.payoutApi) n.purpose = 'payout'
+  if (payoutMarket(n.dst)?.remittance_only) n.purpose = 'remittance'
+  else if (!c.payoutApi) n.purpose = 'payout'
+  if (!c.convert) n.convert = 'auto'
   const c2 = choices(n)
   if (!c2.networks.includes(n.network)) n.network = c2.networks[0] ?? ''
   const ok = c2.rails.filter((r) => !r.disabled).map((r) => r.method)
@@ -173,8 +190,9 @@ const RAIL_NAMES: Record<string, string> = {
   ACCOUNT_DETAILS: 'Bank account',
   'BANK-TRANSFER': 'Bank transfer',
   MOBILE_WALLET: 'Mobile wallet',
-  ACH_PULL: 'ACH',
+  ACH: 'ACH',
   WIRE: 'Wire',
+  FEDNOW: 'FedNow',
   PESONET: 'PESONet',
   INSTAPAY: 'InstaPay',
 }
@@ -194,14 +212,19 @@ export type Side = 'src' | 'dst'
 
 // The pair after picking `code` on one side. Picking a stablecoin on both
 // sides, or the same currency twice, flips the other side instead of
-// dead-ending.
-export function pairFor(o: Opts, side: 'src' | 'dst', code: string): Pick<Opts, 'src' | 'dst'> {
+// dead-ending. Leaving India drops the remittance API it forced.
+export function pairFor(o: Opts, side: Side, code: string): Pick<Opts, 'src' | 'dst' | 'purpose'> {
+  const pair = flip(o, side, code)
+  return { ...pair, purpose: market(o.dst)?.remittance_only && pair.dst !== o.dst ? 'payout' : o.purpose }
+}
+function flip(o: Opts, side: Side, code: string): Pick<Opts, 'src' | 'dst'> {
   if (side === 'src') {
-    if (code === o.dst) return { src: code, dst: o.src }
+    // The USA takes no payouts, so USD can't become the destination.
+    if (code === o.dst) return { src: code, dst: coin(o.src) || payoutMarket(o.src) ? o.src : coin(code) ? DEFAULTS.dst : 'USDC' }
     if (coin(code) && coin(o.dst)) return { src: code, dst: payoutMarket(o.src) ? o.src : DEFAULTS.dst }
     return { src: code, dst: o.dst }
   }
-  if (code === o.src) return { src: SOURCES.includes(o.dst) ? o.dst : 'USDC', dst: code }
+  if (code === o.src) return { src: SOURCES.includes(o.dst) && o.dst !== code ? o.dst : coin(code) ? 'USD' : 'USDC', dst: code }
   if (coin(code) && coin(o.src)) return { src: market(o.dst)?.payin ? o.dst : 'USD', dst: code }
   return { src: o.src, dst: code }
 }
@@ -217,9 +240,9 @@ const STANDARD: Record<string, string> = {
 const PAYIN_NOTE: Record<string, string> = {
   IMPS: 'Instant bank transfer, sent with a UTR',
   UPI: 'Any UPI app, or scan a QR code',
-  ACH_PULL: 'Debit a bank account the customer linked',
+  ACH: 'Bank transfer to deposit instructions. Can take days',
   WIRE: 'Domestic wire to deposit instructions',
-  RTP: 'Real-time payment to deposit instructions',
+  FEDNOW: 'Instant bank transfer to deposit instructions',
 }
 const FIELD: Record<string, string> = {
   account_number: 'account number',
@@ -241,12 +264,20 @@ export interface StepItem {
 // Second picker step: what to lock together with the chosen code.
 export function stepFor(o: Opts, side: Side, code: string): { title: string; key: 'network' | 'payinMethod' | 'rail'; items: StepItem[] } {
   const k = coin(code)
-  if (k)
+  if (k) {
+    // A stablecoin source always pays out; as a destination it is an onramp.
+    const tron = noTron(side === 'src', o)
     return {
       title: 'Choose a network',
       key: 'network',
-      items: k.networks.map((n) => ({ value: n, label: NETWORKS[n] ?? n, sub: `${k.code} as ${STANDARD[n] ?? n}` })),
+      items: k.networks.map((n) => ({
+        value: n,
+        label: NETWORKS[n] ?? n,
+        sub: `${k.code} as ${STANDARD[n] ?? n}`,
+        ...(n === 'tron' && tron ? { disabled: 'Not available for per-order payouts' } : {}),
+      })),
     }
+  }
   const m = market(code)!
   if (side === 'src')
     return {
@@ -301,7 +332,7 @@ export interface Step {
   kind: RowKind
   title: string
   text: string
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH'
   path?: string
   body?: unknown
   docs?: string
@@ -317,24 +348,19 @@ export interface Flow {
 }
 
 export const HOST = 'https://api-sandbox.zapyd.com'
-// Mintlify host until docs.zapyd.com is live.
-const DOCS = 'https://dollarpe.mintlify.site'
+const DOCS = 'https://docs.zapyd.com'
 export const ID = {
   payer: '075986f3-282b-4555-bfcd-fad973e32596',
   beneficiary: '84737c7d-7b62-4204-80d6-80f6ecb3ceb4',
   rdaBeneficiary: '638d9a52-9427-460e-99ba-948d46ce349c',
   bank: 'cab47575-bbcb-4294-81a3-30774104f3b6',
-  linkedBank: '4e6f1b20-a73c-11ec-b909-0242ac120002',
   remitter: 'e14fa86f-2a5e-437a-a031-949c68ade933',
   payinQuote: 'da43453c-f854-42ac-9a1e-619b37060bbc',
+  payin: '8d1f1f8e-52f0-4c8e-a2c5-3b7a6c1f9d20',
+  conversion: '6f1d0c9e-2b7a-4d53-9a0e-1c2f3b4a5d6e',
   payoutQuote: '59bf60c3-e9af-40a7-9d5c-2a1aa191e769',
 }
-const RISK = {
-  ip_address: '203.0.113.10',
-  device_id: 'device-123',
-  suspicious_activity_report: false,
-  law_enforcement_agency_report: false,
-}
+const AT_ONCE = 'Read `status` in the response: a customer that is `VERIFIED` at once gets no webhook.'
 
 export function build(o: Opts): Flow | { unsupported: string } {
   const s = market(o.src)
@@ -377,7 +403,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         id: 'bank-verified',
         kind: 'event',
         title: 'Wait for VERIFIED',
-        text: 'The `BANK` webhook reports `VERIFIED`, `FAILED` with a `failure_reason`, or `MANUAL_REVIEW` (wait for the next one). Quote only against a `VERIFIED` account.',
+        text: 'Read `bank_account_status` in the response first. When it\'s `PROCESSING`, the `BANK` webhook reports `VERIFIED`, `FAILED` with a `failure_reason`, or `MANUAL_REVIEW` (wait for the next one). Quote only against a `VERIFIED` account.',
         docs: '/guides/development-and-testing/webhooks',
       },
       'BANK webhook',
@@ -390,8 +416,8 @@ export function build(o: Opts): Flow | { unsupported: string } {
   const net = NETWORKS[o.network] ?? o.network
   const prefunded = !!d && o.funding === 'prefunded'
   // A remittance payout: in every market the sender is a remitter from
-  // kyc/remitter/create. Into India it settles through RDA.
-  const remit = !!d && o.purpose === 'remittance'
+  // kyc/remitter/create. India takes nothing else, and settles it through RDA.
+  const remit = !!d && (o.purpose === 'remittance' || !!d.remittance_only)
   const rda = remit && d?.fiat === 'INR'
 
   // ---- source
@@ -423,6 +449,8 @@ export function build(o: Opts): Flow | { unsupported: string } {
   let payer: Group | undefined
   if (s?.payin) {
     const p = s.payin
+    // US: the customer accepts the account agreements, and you initiate before they pay.
+    const us = s.fiat === 'USD'
     payer = group({
       id: 'g-payer',
       col,
@@ -434,7 +462,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
           returns: ID.payer,
           kind: 'api',
           title: 'Create the customer',
-          text: `Register the ${s.country} user who pays. Save the returned \`id\` as \`customer_id\`.${s.fiat === 'USD' ? ' US customers need `dob`.' : ''}`,
+          text: `Register the ${s.country} user who pays. Save the returned \`id\` as \`customer_id\`.${us ? ' `email` is required for US customers.' : ''}`,
           method: 'POST',
           path: '/cms/api/v1/customer/create',
           body: p.customer,
@@ -470,19 +498,44 @@ export function build(o: Opts): Flow | { unsupported: string } {
               id: 'payer-kyc',
               kind: 'api',
               title: 'Generate a KYC link',
-              text: 'Redirect the user to the returned `url`. They verify on the hosted KYC flow.',
+              text: `Redirect the user to the returned \`url\`. They verify on the hosted KYC flow.${us ? ' They need a passport, driving licence or residence permit, their Social Security number and a proof of address.' : ''}`,
               method: 'POST',
               path: '/cms/api/v1/kyc/generate-link',
               body: { customer_id: ID.payer, redirect_url: 'https://yourapp.com/kyc/return' },
               docs: '/guides/customers/kyc-sdk',
             }),
+        ...(us
+          ? [
+              step('search', {
+                id: 'payer-details',
+                kind: 'api',
+                title: 'Get the agreements',
+                text: 'Show the customer every entry of `account_setup.documents` (`title` and `url`).',
+                method: 'GET',
+                path: `/cms/api/v1/kyc/details/${ID.payer}`,
+                docs: '/api-reference-exchange/endpoint/kyc/details',
+              }, undefined, 'GET /kyc/details/{customer_id}'),
+              step('check', {
+                id: 'payer-agreements',
+                kind: 'api',
+                title: 'Record the acceptance',
+                text: 'Send it only after the customer accepts, with their own `ip_address`. Without this call a US customer never becomes `VERIFIED`. It can run before or after the identity check.',
+                method: 'PATCH',
+                path: '/cms/api/v1/kyc/update-kyc-additional-info',
+                body: { customer_id: ID.payer, additional_info: { agreements_accepted: true }, ip_address: '203.0.113.10' },
+                docs: '/api-reference-exchange/endpoint/kyc/accept-agreements',
+              }),
+            ]
+          : []),
         step(
           'bell',
           {
             id: 'payer-verified',
             kind: 'event',
             title: 'Wait for VERIFIED',
-            text: 'The `CUSTOMER` webhook reports `VERIFIED`. Only then can the customer transact.',
+            text: us
+              ? 'The `CUSTOMER` webhook reports `VERIFIED`, and `account_setup.ready` in the KYC details is `true`. On `MANUAL_REVIEW`, read `account_setup`: when `action_required` is `true`, send the customer to `action_url`.'
+              : 'The `CUSTOMER` webhook reports `VERIFIED`. Only then can the customer transact.',
             docs: '/guides/development-and-testing/webhooks',
           },
           'CUSTOMER webhook',
@@ -492,97 +545,91 @@ export function build(o: Opts): Flow | { unsupported: string } {
     })
     col++
     const amount = PAYIN_AMOUNT[s.fiat]
+    const quote = step('file-invoice', {
+      id: 'payin-quote',
+      returns: ID.payinQuote,
+      kind: 'api',
+      title: 'Create a payin quotation',
+      text: `Locks the rate and returns \`deposit_instructions\` and \`expiry_time\`.${o.payinMethod === 'UPI' ? ' For UPI they hold a `deep_link` you can show as a QR code.' : ''}${us ? ' There is no bank account to link: leave `bank_id` out. The same customer, asset and network always get the same account.' : ''}`,
+      method: 'POST',
+      path: '/pis/api/v1/payin/quotation',
+      body: {
+        customer_id: ID.payer,
+        asset,
+        fiat: s.fiat,
+        network: o.network,
+        payment_method: o.payinMethod,
+        sending_amount: amount,
+        risk_parameters: {},
+      },
+      docs: '/api-reference-exchange/endpoint/payin/quotation/quotation',
+    }, 'Create quotation')
+    const pay = () =>
+      step(
+        'banknote',
+        {
+          id: 'payin-pay',
+          kind: 'action',
+          title: `User pays ${SYMBOL[s.fiat]}${Number(amount).toLocaleString('en-US')}`,
+          text: us
+            ? `Show \`deposit_instructions\` and the \`reference\`${o.payinMethod === 'WIRE' ? ', with `wire_routing_number` as the routing number' : ''}. The user sends the exact \`sending_amount\` via ${railName(o.payinMethod)}, from a bank account in their own name, in one transfer. They can pay after \`expiry_time\`: the deposit is matched to the order for 5 days from the quotation.`
+            : `The user sends the exact \`sending_amount\` via ${railName(o.payinMethod)}, from a bank account in their own name, in one transfer, before \`expiry_time\`. Their bank gives them a UTR.`,
+          docs: '/guides/payments/payins',
+        },
+        undefined,
+        `${railName(o.payinMethod)} to deposit instructions`,
+      )
+    const initiate = () =>
+      step('arrow-down', {
+        id: 'payin-initiate',
+        returns: ID.payin,
+        kind: 'api',
+        title: 'Initiate the payin',
+        text: us
+          ? 'Call it right after the quotation, before `expiry_time` and before the user pays. The payin starts as `PROCESSING` and waits for the deposit.'
+          : 'Call it before `expiry_time`, once the user has paid. Send the UTR as `transaction_reference_id`. It is required.',
+        method: 'POST',
+        path: '/pis/api/v1/payin/initiate',
+        body: {
+          quotation_id: ID.payinQuote,
+          customer_id: ID.payer,
+          ...(p.reference === 'required' ? { transaction_reference_id: '412345678901' } : {}),
+        },
+        docs: '/api-reference-exchange/endpoint/payin/order/initiate',
+      })
     payin = group({
       id: 'g-payin',
       col,
       title: 'Payin',
       tag: { label: `${s.fiat} to ${asset}`, tone: 'gray' },
       rows: [
-        ...(o.payinMethod === 'ACH_PULL'
-          ? [
-              step(
-                'landmark',
-                {
-                  id: 'payin-link',
-                  kind: 'api',
-                  title: 'Link the bank account',
-                  text: '`ACH_PULL` debits the customer\'s own bank account. Open the returned `widget_url`: the customer signs in to their bank, picks the account and returns to `redirect_url`. No webhook is sent, so poll `GET /cms/api/v1/bank/list/{customer_id}` until the account under `accounts` is `VERIFIED`.',
-                  method: 'POST',
-                  path: '/cms/api/v1/bank/generate-link',
-                  body: { customer_id: ID.payer, redirect_url: 'https://yourapp.com/bank/return' },
-                  docs: '/api-reference-exchange/endpoint/bank/generate-link',
-                },
-                undefined,
-              ),
-            ]
-          : []),
-        step('file-invoice', {
-          id: 'payin-quote',
-          returns: ID.payinQuote,
-          kind: 'api',
-          title: 'Create a payin quotation',
-          text:
-            o.payinMethod === 'ACH_PULL'
-              ? 'Locks the rate. Send the linked account\'s `id` from the bank list as `bank_id`: `ACH_PULL` debits that account, so the response has no deposit instructions.'
-              : `Locks the rate and returns \`deposit_instructions\` and \`expiry_time\`.${o.payinMethod === 'UPI' ? ' For UPI it also returns a `deep_link` you can show as a QR code.' : ''}`,
-          method: 'POST',
-          path: '/pis/api/v1/payin/quotation',
-          body: {
-            customer_id: ID.payer,
-            asset,
-            fiat: s.fiat,
-            network: o.network,
-            payment_method: o.payinMethod,
-            ...(o.payinMethod === 'ACH_PULL' ? { bank_id: ID.linkedBank } : {}),
-            sending_amount: amount,
-            risk_parameters: RISK,
-          },
-          docs: '/api-reference-exchange/endpoint/payin/quotation/quotation',
-        }, 'Create quotation'),
-        step(
-          'banknote',
-          {
-            id: 'payin-pay',
-            kind: 'action',
-            title: `User pays ${SYMBOL[s.fiat]}${Number(amount).toLocaleString('en-US')}`,
-            text:
-              o.payinMethod === 'ACH_PULL'
-                ? 'Zapyd debits the linked account. The user doesn\'t make a transfer.'
-                : `The user sends the exact \`sending_amount\` via ${railName(o.payinMethod)}, from a bank account in their own name, in one transfer, before \`expiry_time\`.${s.fiat === 'INR' ? ' Their bank gives them a 12-digit UTR.' : ' They include the `narrative` from `deposit_instructions` with the transfer.'}`,
-            docs: '/guides/payments/payins',
-          },
-          undefined,
-          o.payinMethod === 'ACH_PULL' ? 'Debit from linked account' : `${o.payinMethod} to deposit instructions`,
-        ),
-        step('arrow-down', {
-          id: 'payin-initiate',
-          kind: 'api',
-          title: 'Initiate the payin',
-          text:
-            p.reference === 'required'
-              ? 'Send the UTR as `transaction_reference_id`. It is required.'
-              : '`transaction_reference_id` is optional. Add it if the user has the bank\'s transfer reference.',
-          method: 'POST',
-          path: '/pis/api/v1/payin/initiate',
-          body: {
-            quotation_id: ID.payinQuote,
-            customer_id: ID.payer,
-            ...(p.reference === 'required' ? { transaction_reference_id: '412345678901' } : {}),
-          },
-          docs: '/api-reference-exchange/endpoint/payin/order/initiate',
-        }),
+        quote,
+        ...(us ? [initiate(), pay()] : [pay(), initiate()]),
         step(
           'bell',
           {
             id: 'payin-success',
             kind: 'event',
             title: 'Wait for SUCCESS',
-            text: `The \`PAYIN\` webhook moves to \`SUCCESS\` with the \`transaction_hash\`. ${asset} lands in your delivery wallet on ${net}.`,
+            text: `The \`PAYIN\` webhook moves to \`SUCCESS\`${us ? '. `transaction_hash` can be `null` at first: a second `SUCCESS` then brings it, so credit once per payin `id`' : ' with the `transaction_hash`'}. ${asset} lands in your delivery wallet on ${net}. On \`ON_HOLD\`, act on \`hold_reason\`.`,
             docs: '/guides/payments/payins',
           },
           'PAYIN webhook',
           `SUCCESS · ${asset} delivered`,
         ),
+        ...(us
+          ? [
+              step('search', {
+                id: 'payin-fetch',
+                kind: 'api',
+                title: 'Read the final amount',
+                text: 'The order is priced again when the deposit arrives, so credit the `receiving_amount` of this response, not of the quotation.',
+                method: 'GET',
+                path: `/pis/api/v1/payin/${ID.payin}`,
+                docs: '/api-reference-exchange/endpoint/payin/order/{payin_id}',
+              }, undefined, 'GET /payin/{payin_id}'),
+            ]
+          : []),
       ],
     })
     link(source, payin, 'blue')
@@ -618,19 +665,18 @@ export function build(o: Opts): Flow | { unsupported: string } {
   const capability = remit ? 'REMITTANCE_PAYOUT' : 'PAYOUT'
   const account = rail.method === 'MOBILE_WALLET' ? 'mobile wallet' : 'bank account'
   const beneficiaryId = rda ? ID.rdaBeneficiary : ID.beneficiary
-  const onboardCol = s ? col + 1 : col
+  const onboardCol = s || prefunded ? col + 1 : col
   const onboard: Group[] = []
 
   if (d.onboarding === 'standard') {
-    // India: a beneficiary without PAYIN whose capability follows the API.
-    // A standard payout (PAYOUT) needs the declarations; a remittance payout
-    // (REMITTANCE_PAYOUT) needs nothing beyond the customer and the account.
+    // India: a REMITTANCE_PAYOUT beneficiary needs nothing beyond the customer
+    // and the account.
     onboard.push(
       group({
         id: 'g-beneficiary',
         col: onboardCol,
         title: 'Beneficiary',
-        tag: { label: capability, tone: 'gray' },
+        tag: { label: remit ? 'Remittance' : 'Payout', tone: 'gray' },
         rows: [
           step('user-plus', {
             id: 'ben-create',
@@ -640,21 +686,17 @@ export function build(o: Opts): Flow | { unsupported: string } {
             text: `The person in India who receives the INR. Without \`PAYIN\` the customer needs no KYC journey, only the fields for \`${capability}\`. Save the returned \`id\` as \`customer_id\`.`,
             method: 'POST',
             path: '/cms/api/v1/customer/create',
-            body: { capabilities: [capability], client_reference_id: 'beneficiary-001', alpha_3_country_code: 'IND' },
+            body: { capabilities: [capability], client_reference_id: 'beneficiary-001', full_name: 'Priya Sharma', alpha_3_country_code: 'IND' },
             docs: '/api-reference-exchange/endpoint/customer/create',
           }),
           step('id-card', {
             id: 'ben-kyc',
             kind: 'api',
-            title: rda ? 'Verify the beneficiary' : 'Add the PAN and declarations',
-            text: rda
-              ? 'This call verifies the customer: it stays `UNVERIFIED` until then. A remittance beneficiary needs no fields, and `tax_number` (PAN) is optional.'
-              : '`tax_number` (PAN), `income_range` and `profession` are required for a `PAYOUT` customer in India. The customer is `PROCESSING` while the PAN is checked, then `VERIFIED`.',
+            title: 'Verify the beneficiary',
+            text: `This call verifies the customer: it stays \`UNVERIFIED\` until then. ${AT_ONCE} A remittance beneficiary needs no other field, and \`tax_number\` (PAN) is optional.`,
             method: 'POST',
             path: '/cms/api/v1/kyc/add-data',
-            body: rda
-              ? { customer_id: beneficiaryId }
-              : { customer_id: beneficiaryId, tax_number: 'ABCDE1234F', income_range: '10L-15L', profession: 'Private Sector Employee' },
+            body: { customer_id: beneficiaryId },
             docs: '/guides/customers/payout-requirements#india',
           }),
         ],
@@ -665,7 +707,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         id: 'g-bank',
         col: onboardCol,
         title: 'Bank account',
-        tag: { label: rail.method, tone: 'gray' },
+        tag: { label: d.fiat, tone: 'gray' },
         rows: [
           step('shield', {
             id: 'bank-validate',
@@ -682,7 +724,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
             returns: ID.bank,
             kind: 'api',
             title: 'Add the bank account',
-            text: 'Account number and IFSC. The account starts `PROCESSING` while Zapyd verifies it. Save the returned `id` as `bank_id`.',
+            text: 'Account number and IFSC. Zapyd verifies the account with the bank. Save the returned `id` as `bank_id`.',
             method: 'POST',
             path: '/cms/api/v1/bank/create',
             body: { customer_id: beneficiaryId, bank_account_type: rail.method, identifiers: rail.identifiers },
@@ -699,8 +741,6 @@ export function build(o: Opts): Flow | { unsupported: string } {
     const ids = Object.fromEntries((rail.identifiers as string[]).map((k) => [k, sm.ids[k] ?? '']))
     const ben = Object.fromEntries(((remit ? rail.remittance : rail.beneficiary) ?? []).map((k) => [k, sm.beneficiary[k] ?? '']))
     const address = (remit ? d.remittance_address : d.address) ?? []
-    // Vietnam accounts are VERIFIED in the bank/create response.
-    const verifiedOnCreate = d.fiat === 'VND'
     onboard.push(
       group({
         id: 'g-beneficiary',
@@ -716,7 +756,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
             text: `Without \`PAYIN\` the customer needs no KYC journey, only the fields for \`${capability}\`.${sm.customer ? ` ${d.country} also needs ${Object.keys(sm.customer).map((k) => `\`${k}\``).join(' and ')}.` : ''} Payouts to ${d.country} must be enabled for your organization. Save the returned \`id\` as \`customer_id\`.`,
             method: 'POST',
             path: '/cms/api/v1/customer/create',
-            body: { capabilities: [capability], client_reference_id: 'beneficiary-001', alpha_3_country_code: d.alpha3, ...sm.customer },
+            body: { capabilities: [capability], client_reference_id: 'beneficiary-001', full_name: sm.name, alpha_3_country_code: d.alpha3, ...sm.customer },
             docs: '/guides/customers/payout-requirements',
           }),
           step('search', {
@@ -732,7 +772,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
             id: 'ben-address',
             kind: 'api',
             title: address.length ? 'Add the address' : Object.keys(ben).length ? 'Add the beneficiary details' : 'Verify the beneficiary',
-            text: `This call verifies the customer: it stays \`UNVERIFIED\` until then. ${address.length ? `A \`${capability}\` customer in ${d.country} needs ${address.map((a) => `\`${a}\``).join(', ')}` : `A \`${capability}\` customer in ${d.country} needs no address`}${Object.keys(ben).length ? `, and the \`beneficiary_identifiers\` for ${remit ? 'a receiver' : 'a sender of its own payout'}` : address.length ? '' : ', so send only `customer_id`'}.`,
+            text: `This call verifies the customer: it stays \`UNVERIFIED\` until then. ${AT_ONCE} ${address.length ? `A \`${capability}\` customer in ${d.country} needs ${address.map((a) => `\`${a}\``).join(', ')}` : `A \`${capability}\` customer in ${d.country} needs no address`}${Object.keys(ben).length ? `, and the \`beneficiary_identifiers\` for ${remit ? 'a receiver' : 'a sender of its own payout'}` : address.length ? '' : ', so send only `customer_id`'}.`,
             method: 'POST',
             path: '/cms/api/v1/kyc/add-data',
             body: {
@@ -757,13 +797,12 @@ export function build(o: Opts): Flow | { unsupported: string } {
             returns: ID.bank,
             kind: 'api',
             title: 'Add the bank account',
-            text: `${verifiedOnCreate ? 'The account comes back `VERIFIED`.' : 'The account starts `PROCESSING` while Zapyd verifies it.'} Save the returned \`id\` as \`bank_id\`.`,
+            text: 'The response says `VERIFIED` at once, and no webhook follows. Save the returned `id` as `bank_id`.',
             method: 'POST',
             path: '/cms/api/v1/bank/create',
             body: { customer_id: beneficiaryId, bank_account_type: rail.method, identifiers: ids },
             docs: '/api-reference-exchange/endpoint/bank/create',
           }),
-          ...(verifiedOnCreate ? [] : [bankVerified()]),
         ],
       }),
     )
@@ -797,22 +836,74 @@ export function build(o: Opts): Flow | { unsupported: string } {
     )
   }
 
-  // ---- bridge: the payin's crypto funds the payout
+  // ---- what funds the payout: the payin's crypto, or the prefunded balance
   col = onboardCol
-  if (payin) {
-    const bridge = group({
+  if (prefunded) {
+    const ahead = o.convert === 'ahead'
+    const funding = group({
+      id: 'g-funding',
+      col,
+      title: 'Prefunded balance',
+      tag: { label: ahead ? `To ${d.fiat}` : 'Top up once', tone: 'blue' },
+      rows: [
+        step('vault', {
+          id: 'payout-balance',
+          kind: 'api',
+          title: 'Check your balance',
+          text: `Top up by sending a stablecoin listed in \`balances\` to \`wallet_address\` on \`network\`${payin ? ', from your delivery wallet' : ''}. \`balances\` has what you hold in each currency, as \`available\` and \`held\`.${ahead ? '' : ` Zapyd pays from your ${d.fiat} balance first and converts the rest from ${asset} when you initiate.`}`,
+          method: 'GET',
+          path: '/pos/api/v1/payout/balance',
+          docs: '/api-reference-exchange/endpoint/payout/config/balance',
+        }),
+        ...(ahead
+          ? [
+              step('search', {
+                id: 'convert-preview',
+                kind: 'api',
+                title: 'Preview the conversion',
+                text: 'Shows the rate, the fee, the `minimum` and the conversion hours (`window`). It holds nothing and doesn\'t lock the rate.',
+                method: 'GET',
+                path: `/pos/api/v1/payout/convert/preview?source_asset=${asset}&target_currency=${d.fiat}&source_amount=100`,
+                docs: '/api-reference-exchange/endpoint/payout/convert/preview',
+              }, undefined, 'GET /payout/convert/preview'),
+              step('swap', {
+                id: 'convert-create',
+                returns: ID.conversion,
+                kind: 'api',
+                title: `Convert ${asset} to ${d.fiat}`,
+                text: `Send exactly one amount: \`source_amount\` or \`target_amount\`. \`client_reference_id\` makes a retry safe. A converted balance only pays out in ${d.fiat}: you can't convert it back.`,
+                method: 'POST',
+                path: '/pos/api/v1/payout/convert',
+                body: { source_asset: asset, target_currency: d.fiat, source_amount: '100', client_reference_id: 'conv-001' },
+                docs: '/api-reference-exchange/endpoint/payout/convert/create',
+              }),
+              step(
+                'bell',
+                {
+                  id: 'convert-done',
+                  kind: 'event',
+                  title: 'Wait for COMPLETED',
+                  text: `The \`CONVERSION\` webhook reports \`COMPLETED\`, and the ${d.fiat} is in your balance. On \`FAILED\` nothing was converted and the ${asset} is released.`,
+                  docs: '/guides/payments/convert',
+                },
+                'CONVERSION webhook',
+                'status COMPLETED',
+              ),
+            ]
+          : []),
+      ],
+    })
+    link(payin ?? source, funding, payin ? 'green' : 'blue')
+    onboard.push(funding)
+  } else if (payin) {
+    const bridge: Group = {
       id: 'g-bridge',
       col,
       title: 'Delivery wallet',
       tag: { label: `${asset} on ${net}`, tone: 'blue' },
       dashed: true,
-      rows: [
-        prefunded
-          ? { id: 'r-bridge', icon: 'vault', label: 'Top up the prefunded balance', sub: `Move ${asset} from the delivery wallet`, kind: 'info' }
-          : { id: 'r-bridge', icon: `coin:${asset}`, label: `${asset} ready to send`, sub: 'Funds the payout below', kind: 'info' },
-      ],
-    })
-    groups.splice(groups.indexOf(bridge), 1)
+      rows: [{ id: 'r-bridge', icon: `coin:${asset}`, label: `${asset} ready to send`, sub: 'Funds the payout below', kind: 'info' }],
+    }
     groups.splice(groups.indexOf(onboard[0]), 0, bridge) // bridge sits on top of the column
     link(payin, bridge, 'green')
     onboard.unshift(bridge)
@@ -833,7 +924,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         payment_method: paymentMethod,
         ...(rda ? { receiving_amount: '5100' } : { sending_amount: '60' }),
         is_self_transfer: false,
-        risk_parameters: RISK,
+        risk_parameters: {},
       }
     : {
         customer_id: beneficiaryId,
@@ -843,7 +934,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         network: o.network,
         payment_method: paymentMethod,
         sending_amount: '60',
-        risk_parameters: RISK,
+        risk_parameters: {},
       }
   const quotePath = remit ? '/pos/api/v1/remittance-payout/quotation' : '/pos/api/v1/payout/quotation'
   const rows: Row[] = []
@@ -860,8 +951,10 @@ export function build(o: Opts): Flow | { unsupported: string } {
         d.fiat === 'INR'
           ? ''
           : `[\`GET /pos/api/v1/payout/configuration\`](${DOCS}/api-reference-exchange/endpoint/payout/config/configuration) lists the methods and limits for ${d.fiat}.`,
-        prefunded ? '`network` must be your prefunded wallet\'s `network` from `GET /pos/api/v1/payout/balance`.' : '',
-        prefunded ? '' : 'The response has the `wallet_address` to fund and `expiry_time`.',
+        d.fiat === 'PHP' || d.fiat === 'IDR' ? `${d.fiat} is paid in whole units.` : '',
+        prefunded
+          ? '`network` must be the `network` from the balance response. If your balances can\'t cover the payout, the call returns `INSUFFICIENT_PREFUNDED_BALANCE`.'
+          : 'The response has the `deposit_amount` to send, the `wallet_address` and `expiry_time`.',
       ]
         .filter(Boolean)
         .join(' '),
@@ -871,19 +964,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
       docs: remit ? '/api-reference-exchange/endpoint/remittance-payout/quotation' : '/api-reference-exchange/endpoint/payout/quotation/quotation',
     }, 'Create quotation'),
   )
-  if (prefunded)
-    rows.push(
-      step('scale', {
-        id: 'payout-balance',
-        kind: 'api',
-        title: 'Check the balance',
-        text: `Compare the quotation's \`sending_amount\` with \`available_balance.${asset}\`. Top up first if it's too low.`,
-        method: 'GET',
-        path: '/pos/api/v1/payout/balance',
-        docs: '/api-reference-exchange/endpoint/payout/config/balance',
-      }),
-    )
-  else
+  if (!prefunded)
     rows.push(
       step(
         'send',
@@ -891,7 +972,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
           id: 'payout-send',
           kind: 'action',
           title: `Send ${asset} on ${net}`,
-          text: `Send exactly \`sending_amount\` of ${asset}${payin ? ' from your delivery wallet' : ''}, on ${net}, to the quotation's \`wallet_address\`. Keep the transaction hash.`,
+          text: `Send exactly the quotation's \`deposit_amount\` of ${asset}${payin ? ' from your delivery wallet' : ''}, on ${net}, to its \`wallet_address\`, before \`expiry_time\`. It can be slightly more than \`sending_amount\`, because it identifies your deposit. Keep the transaction hash.`,
           docs: '/guides/payments/payouts',
         },
         undefined,
@@ -929,11 +1010,11 @@ export function build(o: Opts): Flow | { unsupported: string } {
           id: 'payout-success',
           kind: 'event',
           title: 'Wait for SUCCESS',
-          text: `The \`PAYOUT\` webhook moves to \`SUCCESS\`${d.fiat === 'INR' ? ' with the bank `utr`. Show it to the user as proof of payment' : ''}.`,
+          text: 'The `PAYOUT` webhook moves to `SUCCESS` with `utr`, the bank\'s transfer reference. Show it to the user as proof of payment.',
           docs: '/guides/payments/payouts',
         },
         'PAYOUT webhook',
-        d.fiat === 'INR' ? 'SUCCESS · utr' : 'status SUCCESS',
+        'SUCCESS · utr',
       ),
   )
   const payout = group({
@@ -943,8 +1024,8 @@ export function build(o: Opts): Flow | { unsupported: string } {
     tag: prefunded ? { label: 'Prefunded', tone: 'blue' } : { label: `${asset} to ${d.fiat}`, tone: 'gray' },
     rows,
   })
-  onboard.forEach((g) => link(g, payout, g.id === 'g-bridge' ? 'green' : 'gray'))
-  if (!payin) link(source, payout, 'blue')
+  onboard.forEach((g) => link(g, payout, g.id === 'g-bridge' || g.id === 'g-funding' ? 'green' : 'gray'))
+  if (!payin && !prefunded) link(source, payout, 'blue')
 
   col++
   const dest = group({
@@ -969,7 +1050,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
       s
         ? `Collect ${s.fiat} as ${asset} on ${net}, ${prefunded ? 'top up your prefunded balance, ' : ''}then pay out ${to}.`
         : prefunded
-          ? `Pay out ${to}, from your prefunded ${asset} balance.`
+          ? `Pay out ${to}, from ${o.convert === 'ahead' ? `the ${d.fiat} balance you converted from ${asset}` : `your prefunded ${asset} balance`}.`
           : `Send ${asset} on ${net} and pay out ${to}.`
     }`,
     groups,
@@ -979,3 +1060,12 @@ export function build(o: Opts): Flow | { unsupported: string } {
 }
 
 export const docsUrl = (path?: string) => (path ? (path.startsWith('http') ? path : DOCS + path) : undefined)
+
+// The key of a call's example in data/responses.json: its path without IDs.
+export const responseKey = (path: string, src: string) => {
+  const p = path
+    .replace(/^\/\w+\/api\/v1/, '')
+    .replace(ID.payin, 'order')
+    .replace(/^(\/kyc\/(?:configuration|details))\/.*/, '$1')
+  return p === '/payin/quotation' && src === 'USD' ? `${p}:USD` : p
+}
