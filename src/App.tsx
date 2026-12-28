@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Canvas } from './Canvas'
 import { Code } from './Code'
 import { DEFAULTS, DESTINATIONS, PAYOUT_API, NETWORKS, SOURCES, build, choices, coin, kindOf, market, normalize, pairFor, railName, stepFor, subtitle, type Opts, type Side } from './flow'
@@ -48,8 +49,17 @@ export default function App() {
   const hash = new URLSearchParams(opts as unknown as Record<string, string>).toString()
   useEffect(() => history.replaceState(null, '', '#' + hash), [hash])
 
+  // One step shows its cURL at a time. A new flow opens on its first call, unless the reader closed them all.
+  const [openStep, setOpenStep] = useState<string | null>('')
+  const calls = 'steps' in flow ? flow.steps.filter((st) => st.method) : []
+  const open = openStep === null || calls.some((st) => st.id === openStep) ? openStep : (calls[0]?.id ?? null)
+
   const pick = (id: string) => {
-    setActive(id)
+    // Render the opened step first, so the scroll lands on its final position.
+    flushSync(() => {
+      setActive(id)
+      if (calls.some((st) => st.id === id)) setOpenStep(id)
+    })
     document.getElementById(`step-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
@@ -202,7 +212,7 @@ export default function App() {
       {'steps' in flow &&
         (codeOpen ? (
           <aside className="float panel panel-code" aria-label="API calls">
-            <Code flow={flow} active={active} onHover={setActive} onClose={narrow ? undefined : () => setCodeOpen(false)} />
+            <Code flow={flow} active={active} open={open} onToggle={(id) => setOpenStep(open === id ? null : id)} onHover={setActive} onClose={narrow ? undefined : () => setCodeOpen(false)} />
           </aside>
         ) : (
           <button className="float code-open" onClick={() => setCodeOpen(true)}>

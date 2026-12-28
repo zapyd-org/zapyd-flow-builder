@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Flow, Tone } from './flow'
+import type { Flow, Group, Tone } from './flow'
 import { Icon } from './icons'
 
 interface Wire {
@@ -81,9 +81,12 @@ export function Canvas({
       const x2 = b.l + ((b.r - b.l) * (k + 1)) / (ins.length + 1)
       const y1 = a.b + 6
       const y2 = b.t - 6
-      const mid = Math.max(18, (y2 - y1) / 2)
+      // Run straight down to the end of the row, so a wire never passes behind a taller neighbour.
+      const row = fromEl.closest('.col')!
+      const y0 = row.contains(toEl) ? y1 : Math.max(y1, at(row).b + 6)
+      const mid = Math.max(18, (y2 - y0) / 2)
       out.push({
-        d: `M${x1},${y1} C${x1},${y1 + mid} ${x2},${y2 - mid} ${x2},${y2}`,
+        d: `M${x1},${y1} V${y0} C${x1},${y0 + mid} ${x2},${y2 - mid} ${x2},${y2}`,
         x1,
         y1,
         x2,
@@ -182,6 +185,62 @@ export function Canvas({
     return () => v.removeEventListener('wheel', onWheel)
   }, [])
 
+  const card = (g: Group) => {
+    const shut = collapsed.has(g.id)
+    return (
+      <section key={g.id} data-group={g.id} className={`group${g.dashed ? ' dashed' : ''}`} aria-label={g.title}>
+        <button
+          className="group-head"
+          data-head={g.id}
+          aria-expanded={!shut}
+          onClick={() =>
+            setCollapsed((s) => {
+              const n = new Set(s)
+              if (n.has(g.id)) n.delete(g.id)
+              else n.add(g.id)
+              return n
+            })
+          }
+        >
+          <span className={`chev${shut ? ' shut' : ''}`}>
+            <Icon name="chevron-down" size={14} />
+          </span>
+          <span className="group-title">{g.title}</span>
+          {g.tag && (
+            <span className={`tag tone-${g.tag.tone}`}>
+              {g.tag.warn && <Icon name="warn" size={12} />}
+              {g.tag.label}
+            </span>
+          )}
+        </button>
+        <div className={`rows-wrap${shut ? ' shut' : ''}`} inert={shut || undefined}>
+          <div className="rows">
+            {g.rows.map((r) => {
+              const Tag = r.step ? 'button' : 'div'
+              return (
+                <Tag
+                  key={r.id}
+                  data-row={r.id}
+                  className={`row kind-${r.kind}${active === r.id ? ' active' : ''}`}
+                  {...(r.step ? { onClick: () => onPick(r.id), title: `Step ${r.step}: show the code` } : {})}
+                >
+                  <span className="row-icon">
+                    <Icon name={r.icon} size={r.icon.includes(':') ? 18 : 14} />
+                  </span>
+                  <span className="row-text">
+                    <span className="row-label">{r.label}</span>
+                    {r.sub && <span className="row-sub">{r.sub}</span>}
+                  </span>
+                  {r.step && <span className="row-step">{r.step}</span>}
+                </Tag>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   const cols = [...new Set(flow.groups.map((g) => g.col))].sort((a, b) => a - b)
 
   return (
@@ -214,62 +273,12 @@ export function Canvas({
         {cols.map((c) => (
           <div className="col" key={c}>
             {flow.groups
-              .filter((g) => g.col === c)
-              .map((g) => {
-                const shut = collapsed.has(g.id)
-                return (
-                  <section key={g.id} data-group={g.id} className={`group${g.dashed ? ' dashed' : ''}`} aria-label={g.title}>
-                    <button
-                      className="group-head"
-                      data-head={g.id}
-                      aria-expanded={!shut}
-                      onClick={() =>
-                        setCollapsed((s) => {
-                          const n = new Set(s)
-                          if (n.has(g.id)) n.delete(g.id)
-                          else n.add(g.id)
-                          return n
-                        })
-                      }
-                    >
-                      <span className={`chev${shut ? ' shut' : ''}`}>
-                        <Icon name="chevron-down" size={14} />
-                      </span>
-                      <span className="group-title">{g.title}</span>
-                      {g.tag && (
-                        <span className={`tag tone-${g.tag.tone}`}>
-                          {g.tag.warn && <Icon name="warn" size={12} />}
-                          {g.tag.label}
-                        </span>
-                      )}
-                    </button>
-                    <div className={`rows-wrap${shut ? ' shut' : ''}`} inert={shut || undefined}>
-                      <div className="rows">
-                        {g.rows.map((r) => {
-                          const Tag = r.step ? 'button' : 'div'
-                          return (
-                            <Tag
-                              key={r.id}
-                              data-row={r.id}
-                              className={`row kind-${r.kind}${active === r.id ? ' active' : ''}`}
-                              {...(r.step ? { onClick: () => onPick(r.id), title: `Step ${r.step}: show the code` } : {})}
-                            >
-                              <span className="row-icon">
-                                <Icon name={r.icon} size={r.icon.includes(':') ? 18 : 14} />
-                              </span>
-                              <span className="row-text">
-                                <span className="row-label">{r.label}</span>
-                                {r.sub && <span className="row-sub">{r.sub}</span>}
-                              </span>
-                              {r.step && <span className="row-step">{r.step}</span>}
-                            </Tag>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  </section>
-                )
-              })}
+              .filter((g) => g.col === c && !g.under)
+              .map((g) => (
+                <div className="stack" key={g.id}>
+                  {[g, ...flow.groups.filter((x) => x.under === g.id)].map(card)}
+                </div>
+              ))}
           </div>
         ))}
       </div>
