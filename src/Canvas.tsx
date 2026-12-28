@@ -81,12 +81,9 @@ export function Canvas({
       const x2 = b.l + ((b.r - b.l) * (k + 1)) / (ins.length + 1)
       const y1 = a.b + 6
       const y2 = b.t - 6
-      // Run straight down to the end of the row, so a wire never passes behind a taller neighbour.
-      const row = fromEl.closest('.col')!
-      const y0 = row.contains(toEl) ? y1 : Math.max(y1, at(row).b + 6)
-      const mid = Math.max(18, (y2 - y0) / 2)
+      const mid = Math.max(18, (y2 - y1) / 2)
       out.push({
-        d: `M${x1},${y1} V${y0} C${x1},${y0 + mid} ${x2},${y2 - mid} ${x2},${y2}`,
+        d: `M${x1},${y1} C${x1},${y1 + mid} ${x2},${y2 - mid} ${x2},${y2}`,
         x1,
         y1,
         x2,

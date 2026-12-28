@@ -1032,6 +1032,9 @@ export function build(o: Opts): Flow | { unsupported: string } {
   const stacked = groups.filter((g) => g.col === onboardCol).length > 3
   if (stacked) {
     bank.under = beneficiary.id
+    // The tall stack opens the row, so no curve from a neighbour passes behind it.
+    groups.splice(groups.indexOf(beneficiary), 1)
+    groups.splice(groups.findIndex((g) => g.col === onboardCol), 0, beneficiary)
     link(beneficiary, bank)
   }
   onboard.filter((g) => !stacked || g !== beneficiary).forEach((g) => link(g, payout, g.id === 'g-bridge' || g.id === 'g-funding' ? 'green' : 'gray'))
