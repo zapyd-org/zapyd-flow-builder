@@ -20,9 +20,7 @@ Z.REGIONS = ['Asia Pacific', 'Americas']
 // Payin: USD in the USA, credited in stablecoins at 1:1; the volume tier's bps is a fee on top. Tiers ([bps, volume], the same volume bands as payout, picked by state.ptier) and deposit fees come from the payin card API
 Z.TIERS = []
 Z.DEPOSITS = []
-// Payout pricing: the rate shown is Xe. Every transfer pays the method's fixed fee (from the rate card API) and a transaction
-// fee of the currency's `markup` bps plus the bps its monthly payout volume sets, shown as a percentage. Here until the API serves it.
-// PHP has no base markup: its card has no Xe benchmark.
+// Payout fees: the method's fixed fee, and a transaction fee by currency and monthly volume
 Z.PAYOUT = { markup: { INR: 10, PHP: 0, BDT: 20, CNY: 20, VND: 20, IDR: 20 }, tiers: [[20, 'Under $2M'], [15, '$2–5M'], [10, '$5–10M'], [5, '$10M+']] }
 Z.ASSETS = { USDC: { key: 'USDC', mid: 1 } }   // payin credits USDC
 // Map filters: what each one lights up
@@ -65,14 +63,14 @@ const load = async (range, cur = '') => {
     fetched.add(m.key + range)
     // VND comes with 6 decimals (25808.166000): cut to 2, no rounding. Every other currency shows the API's decimals
     const cut = s => g.fiat === 'VND' ? s.replace(/(\.\d{2})\d+$/, '$1') : s
-    // India pays out by bank (RDA) only, though the API also lists the stablecoin methods
+    // India pays out by bank (RDA)
     const methods = g.methods.filter(x => g.fiat !== 'INR' || x.method === 'Bank (RDA)').map((x, i) => {
       const key = m.key + i
       const pts = x.points.map(([t, r]) => [t, cut(r)]), last = pts.at(-1)
       if (pts.length) hist[key + range] = { t: pts.map(p => p[0]), v: pts.map(p => +p[1]) }
       if (last) Z.state.updated = Math.max(Z.state.updated, last[0])
       return { key, name: x.method, rate: x.rate, fee: x.fee, speed: x.speed, limit: x.limit,
-        mid: last ? +last[1] : 0, dp: last ? last[1].split('.')[1]?.length ?? 0 : 2 }   // the live rate, Xe
+        mid: last ? +last[1] : 0, dp: last ? last[1].split('.')[1]?.length ?? 0 : 2 }   // the live rate
     })
     if (range === '24H') { m.methods = methods; m.mid = methods[0].mid; m.dp = methods[0].dp }
   }
@@ -112,7 +110,6 @@ Z.view = () => {
     return { flow: 'payin', key: a.key, m: Z.BY.US, base: 'USD', quote: a.key, dp: 4, rate: a.mid, change: Z.change(a), bps, txFee: bps / 100, method, fee,
       name: `${Z.PAYOUT.tiers[s.ptier][1]} a month`, model: '1:1, zero FX spread', modelClass: 'model', speed: 'Instant', series: r => Z.series(a, r) }
   }
-  // Payout: the FX rate is Xe; the transaction fee is the currency's markup plus the volume tier's bps
   const m = Z.cur(), meth = Z.curMeth(), [bps] = Z.PAYOUT.tiers[s.ptier]
   return { flow: 'payout', key: m.key, m, meth, base: 'USDC', quote: m.cur, dp: meth.dp, rate: meth.mid, txFee: (Z.PAYOUT.markup[m.cur] + bps) / 100,
     change: Z.change(meth), name: meth.name, modelClass: 'model',
