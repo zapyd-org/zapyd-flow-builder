@@ -291,7 +291,7 @@ function transfer(o: Opts, u: User): { flow?: Flow; steps: JStep[] } {
     if (s.id.startsWith('payer-') || (self && s.id.startsWith('ben-')) || (s.id === 'payin-initiate' && payFirst)) continue
     if (s.id === 'payout-initiate' && send) continue
     // Your backend checks the prefunded balance on its own, before it quotes.
-    if (s.id === 'payout-funding' || s.id === 'payout-balance') {
+    if (s.id === 'payout-balance') {
       before.push(s)
       continue
     }
@@ -526,11 +526,11 @@ function respond(st: Step, body: Json = {}, c: Ctx): Json {
     d.document_type = body.id_type
     d.created_at = now().replace('Z', '+00:00')
   }
-  if (path === '/payout/funding') {
-    d.deposit_wallet.address = walletFor(c.o.network)
-    d.deposit_wallet.network = c.o.network.toUpperCase()
+  if (path === '/payout/balance') {
+    d.wallet_address = walletFor(c.o.network)
+    d.network = c.o.network.toUpperCase()
+    d.balances = [...COINS, c.o.dst].map((currency) => ({ currency, available: currency === c.asset ? '15000.00' : '0.00', held: '0.00' }))
   }
-  if (path === '/payout/balance') d.balances = [...COINS, c.o.dst].map((currency) => ({ currency, available: currency === c.asset ? '15000.00' : '0.00', held: '0.00' }))
   if (path === '/kyc/generate-link') {
     d.kyc_id = crypto.randomUUID()
     d.url = `https://app.zapyd.com/kyc?kyc_id=${d.kyc_id}`

@@ -167,14 +167,14 @@ for (const payinMethod of ['ACH', 'WIRE', 'FEDNOW']) {
 const inr = build(normalize({ ...DEFAULTS, src: 'INR', dst: 'USDC' }))
 assert('steps' in inr && order(inr).indexOf('payin-pay') < order(inr).indexOf('payin-initiate') && bodyOf(inr, 'payin-initiate')?.transaction_reference_id)
 
-// Prefunded: the wallet comes from payout/funding, and the balances are read before the quotation.
+// Prefunded: payout/balance has the wallet and the balances, and is read before the quotation.
 assert(!order(pre).includes('convert-create'))
-assert.deepEqual(order(pre).slice(-5), ['payout-funding', 'payout-balance', 'payout-quote', 'payout-initiate', 'payout-success'])
+assert.deepEqual(order(pre).slice(-4), ['payout-balance', 'payout-quote', 'payout-initiate', 'payout-success'])
 // Convert: prefunded only, preview then convert then the CONVERSION webhook, before the quotation.
 for (const dst of PAYOUT_MARKETS) {
   const f = build(normalize({ ...DEFAULTS, src: 'USDC', dst, funding: 'prefunded', convert: 'ahead' }))
   assert('steps' in f)
-  assert.deepEqual(order(f).slice(-8), ['payout-funding', 'payout-balance', 'convert-preview', 'convert-create', 'convert-done', 'payout-quote', 'payout-initiate', 'payout-success'])
+  assert.deepEqual(order(f).slice(-7), ['payout-balance', 'convert-preview', 'convert-create', 'convert-done', 'payout-quote', 'payout-initiate', 'payout-success'])
   const b = bodyOf(f, 'convert-create')!
   assert(b.target_currency === dst && b.client_reference_id && 'source_amount' in b !== 'target_amount' in b)
 }

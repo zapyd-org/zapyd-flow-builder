@@ -853,19 +853,10 @@ export function build(o: Opts): Flow | { unsupported: string } {
       tag: { label: ahead ? `To ${d.fiat}` : 'Top up once', tone: 'blue' },
       rows: [
         step('vault', {
-          id: 'payout-funding',
-          kind: 'api',
-          title: 'Read the deposit wallet',
-          text: `\`funding_type\` is \`PREFUNDED\` when prefunding is enabled for your organization. Top up by sending one of \`deposit_wallet.assets\` to its \`address\` on its \`network\`${payin ? ', from your delivery wallet' : ''}.`,
-          method: 'GET',
-          path: '/pos/api/v1/payout/funding',
-          docs: '/api-reference-exchange/endpoint/payout/config/funding',
-        }),
-        step('scale', {
           id: 'payout-balance',
           kind: 'api',
-          title: 'Check the balances',
-          text: `\`balances\` lists what you hold in each currency, as \`available\` and \`held\`. ${ahead ? '`ledger_enabled` in the funding response must be `true` to convert.' : `When \`ledger_enabled\` is \`true\`, Zapyd pays from your ${d.fiat} balance first and converts the rest from ${asset} when you initiate.`}`,
+          title: 'Check your balance',
+          text: `Top up by sending a stablecoin listed in \`balances\` to \`wallet_address\` on \`network\`${payin ? ', from your delivery wallet' : ''}. \`balances\` has what you hold in each currency, as \`available\` and \`held\`.${ahead ? '' : ` Zapyd pays from your ${d.fiat} balance first and converts the rest from ${asset} when you initiate.`}`,
           method: 'GET',
           path: '/pos/api/v1/payout/balance',
           docs: '/api-reference-exchange/endpoint/payout/config/balance',
@@ -968,7 +959,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
           : `[\`GET /pos/api/v1/payout/configuration\`](${DOCS}/api-reference-exchange/endpoint/payout/config/configuration) lists the methods and limits for ${d.fiat}.`,
         d.fiat === 'PHP' || d.fiat === 'IDR' ? `${d.fiat} is paid in whole units.` : '',
         prefunded
-          ? '`network` must be `deposit_wallet.network` from the funding response. If your balances can\'t cover the payout, the call returns `INSUFFICIENT_PREFUNDED_BALANCE`.'
+          ? '`network` must be the `network` from the balance response. If your balances can\'t cover the payout, the call returns `INSUFFICIENT_PREFUNDED_BALANCE`.'
           : 'The response has the `deposit_amount` to send, the `wallet_address` and `expiry_time`.',
       ]
         .filter(Boolean)

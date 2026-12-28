@@ -216,30 +216,12 @@
       }
     }
   },
-  "/payout/funding": {
-    "status": true,
-    "message": "Success",
-    "data": {
-      "funding_type": "PREFUNDED",
-      "ledger_enabled": true,
-      "deposit_wallet": {
-        "address": "YOUR_ZAPYD_DEPOSIT_ADDRESS",
-        "network": "SOLANA",
-        "assets": [
-          "USDT",
-          "USDC"
-        ]
-      },
-      "reference_field": {
-        "payout": null,
-        "remittance_payout": null
-      }
-    }
-  },
   "/payout/balance": {
     "status": true,
     "message": "Success",
     "data": {
+      "wallet_address": "YOUR_ZAPYD_DEPOSIT_ADDRESS",
+      "network": "SOLANA",
       "balances": [
         {
           "currency": "USDT",
