@@ -316,6 +316,8 @@ export interface Row {
 export interface Group {
   id: string
   col: number
+  // The group in the same row this one is drawn below.
+  under?: string
   title: string
   tag?: { label: string; tone: Tone; warn?: boolean }
   dashed?: boolean
@@ -395,7 +397,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
       method: 'GET',
       path: `/cms/api/v1/kyc/configuration/${customerId}`,
       docs: '/api-reference-exchange/endpoint/kyc/configuration-{customer_id}',
-    }, undefined, 'GET /kyc/configuration/{customer_id}')
+    }, 'Get KYC requirements', 'GET /kyc/configuration/{customer_id}')
   const bankVerified = () =>
     step(
       'bell',
@@ -781,7 +783,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
               ...(Object.keys(ben).length ? { beneficiary_identifiers: ben } : {}),
             },
             docs: '/api-reference-exchange/endpoint/kyc/add-data',
-          }),
+          }, address.length || !Object.keys(ben).length ? undefined : 'Add beneficiary details'),
         ],
       }),
     )
@@ -1003,7 +1005,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         path: remit ? '/pos/api/v1/remittance-payout/initiate' : '/pos/api/v1/payout/initiate',
         body: initBody,
         docs: remit ? '/api-reference-exchange/endpoint/remittance-payout/initiate' : '/api-reference-exchange/endpoint/payout/order/initiate',
-      }),
+      }, 'Initiate the payout'),
       step(
         'bell',
         {
@@ -1024,7 +1026,18 @@ export function build(o: Opts): Flow | { unsupported: string } {
     tag: prefunded ? { label: 'Prefunded', tone: 'blue' } : { label: `${asset} to ${d.fiat}`, tone: 'gray' },
     rows,
   })
-  onboard.forEach((g) => link(g, payout, g.id === 'g-bridge' || g.id === 'g-funding' ? 'green' : 'gray'))
+  // Four cards don't fit side by side next to the panels, so the bank account goes below its owner.
+  const beneficiary = onboard.find((g) => g.id === 'g-beneficiary')!
+  const bank = onboard.find((g) => g.id === 'g-bank')!
+  const stacked = groups.filter((g) => g.col === onboardCol).length > 3
+  if (stacked) {
+    bank.under = beneficiary.id
+    // The tall stack opens the row, so no curve from a neighbour passes behind it.
+    groups.splice(groups.indexOf(beneficiary), 1)
+    groups.splice(groups.findIndex((g) => g.col === onboardCol), 0, beneficiary)
+    link(beneficiary, bank)
+  }
+  onboard.filter((g) => !stacked || g !== beneficiary).forEach((g) => link(g, payout, g.id === 'g-bridge' || g.id === 'g-funding' ? 'green' : 'gray'))
   if (!payin && !prefunded) link(source, payout, 'blue')
 
   col++

@@ -68,11 +68,16 @@ export function Highlight({ code }: { code: string }) {
 export function Code({
   flow,
   active,
+  open,
+  onToggle,
   onHover,
   onClose,
 }: {
   flow: Flow
   active: string | null
+  // The one step that shows its cURL.
+  open: string | null
+  onToggle: (id: string) => void
   onHover: (id: string | null) => void
   onClose?: () => void
 }) {
@@ -152,11 +157,16 @@ export function Code({
                   <Rich text={st.text} />
                 </p>
                 {st.method && (
-                  <div className="block">
+                  <div className={`block${open === st.id ? '' : ' block-shut'}`}>
                     <div className="block-head">
-                      <span>
-                        <b className={`verb verb-${st.method}`}>{st.method}</b> {st.path}
-                      </span>
+                      <button className="block-toggle" aria-expanded={open === st.id} title={st.path} onClick={() => onToggle(st.id)}>
+                        <span className={`chev${open === st.id ? '' : ' shut'}`}>
+                          <Icon name="chevron-down" size={14} />
+                        </span>
+                        <span>
+                          <b className={`verb verb-${st.method}`}>{st.method}</b> {st.path!.replace(/^\/\w+\/api\/v1/, '')}
+                        </span>
+                      </button>
                       <span className="block-tools">
                         {st.docs && (
                           <a className="icon-btn" href={docsUrl(st.docs)} target="_blank" rel="noreferrer" aria-label="Open in the API reference">
@@ -168,11 +178,13 @@ export function Code({
                         </button>
                       </span>
                     </div>
-                    <pre>
-                      <code>
-                        <Highlight code={curl(st)} />
-                      </code>
-                    </pre>
+                    {open === st.id && (
+                      <pre>
+                        <code>
+                          <Highlight code={curl(st)} />
+                        </code>
+                      </pre>
+                    )}
                   </div>
                 )}
                 {!st.method && st.docs && (
