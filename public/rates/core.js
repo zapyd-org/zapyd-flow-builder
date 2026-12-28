@@ -51,8 +51,18 @@ Z.filterDef = () => Z.FILTERS.find(f => f.v === Z.state.filter)
 
 // ── Rates API, public. Payout: the rate card, per currency its methods, each with its rate and
 // history in buckets per range (15 min for 24H up to 6 hours for 30D), every range ending on the live rate. Payin: tiers and deposit fees.
-// On localhost it reads a local API (port 8003), like the docs read this app on localhost:5180; ?api= picks any host
-const API = new URLSearchParams(location.search).get('api') || (location.hostname === 'localhost' ? 'http://localhost:8003' : 'https://api.zapyd.com')
+// On localhost it reads a local API (port 8003), like the docs read this app on localhost:5180.
+// ?api= picks another host, only from this list or localhost: a link must not make the page show someone else's rates
+const API_HOSTS = ['https://api.zapyd.com', 'https://api-sandbox.zapyd.com']
+const API = (() => {
+  try {
+    const u = new URL(new URLSearchParams(location.search).get('api'))
+    if (API_HOSTS.includes(u.origin) || u.hostname === 'localhost') return u.origin
+  } catch {}   // no ?api=, or not a URL
+  return location.hostname === 'localhost' ? 'http://localhost:8003' : API_HOSTS[0]
+})()
+// The page builds HTML from these values, so every text from the API is escaped here, where it comes in
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`)
 const hist = {}, fetched = new Set()   // method key + range -> { t, v }; market key + range already loaded
 const load = async (range, cur = '') => {
   const res = await fetch(`${API}/pos/api/v1/payout/rates?range=${range}${cur && '&fiat=' + cur}`)
@@ -69,7 +79,7 @@ const load = async (range, cur = '') => {
       const pts = x.points.map(([t, r]) => [t, cut(r)]), last = pts.at(-1)
       if (pts.length) hist[key + range] = { t: pts.map(p => p[0]), v: pts.map(p => +p[1]) }
       if (last) Z.state.updated = Math.max(Z.state.updated, last[0])
-      return { key, name: x.method, rate: x.rate, fee: x.fee, speed: x.speed, limit: x.limit,
+      return { key, name: esc(x.method), rate: esc(x.rate), fee: esc(x.fee), speed: esc(x.speed), limit: esc(x.limit),
         mid: last ? +last[1] : 0, dp: last ? last[1].split('.')[1]?.length ?? 0 : 2 }   // the live rate
     })
     if (range === '24H') { m.methods = methods; m.mid = methods[0].mid; m.dp = methods[0].dp }
@@ -77,7 +87,7 @@ const load = async (range, cur = '') => {
 }
 // Once: the payin card
 fetch(`${API}/pis/api/v1/payin/rates`).then(r => r.json()).then(({ data }) => {
-  Z.TIERS = data.tiers.map(t => [+t.bps, t.volume]); Z.DEPOSITS = data.deposit_methods.map(d => [d.method, d.fee]); Z.pub('tier')
+  Z.TIERS = data.tiers.map(t => [+t.bps, esc(t.volume)]); Z.DEPOSITS = data.deposit_methods.map(d => [esc(d.method), esc(d.fee)]); Z.pub('tier')
 }, () => {})
 // Every minute: today's rates for every market. Live once a rate has loaded.
 Z.refresh = async () => {
