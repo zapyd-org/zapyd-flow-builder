@@ -51,9 +51,9 @@ Z.cur = () => Z.BY[Z.state.sel]
 Z.curMeth = () => Z.cur().methods[Z.state.meth]
 Z.filterDef = () => Z.FILTERS.find(f => f.v === Z.state.filter)
 
-// ── Rates API, public on the orchestrator. Payout (Nova): the rate card, per currency its methods, each with its rate and
-// history in buckets per range (15 min for 24H up to 6 hours for 30D), every range ending on the live rate. Payin (Nebula): tiers and deposit fees.
-// On localhost it reads a local orchestrator (port 8003, as in e2e-local), like the docs read this app on localhost:5180; ?api= picks any host
+// ── Rates API, public. Payout: the rate card, per currency its methods, each with its rate and
+// history in buckets per range (15 min for 24H up to 6 hours for 30D), every range ending on the live rate. Payin: tiers and deposit fees.
+// On localhost it reads a local API (port 8003), like the docs read this app on localhost:5180; ?api= picks any host
 const API = new URLSearchParams(location.search).get('api') || (location.hostname === 'localhost' ? 'http://localhost:8003' : 'https://api.zapyd.com')
 const hist = {}, fetched = new Set()   // method key + range -> { t, v }; market key + range already loaded
 const load = async (range, cur = '') => {

@@ -120,7 +120,7 @@ export function prompt(flow: Flow) {
         : '- Read `GET /pos/api/v1/payout/configuration` (cache daily) and call `GET /ren/api/v1/payout/limits/{customer_id}` for the beneficiary. If `available_limit` doesn\'t cover the payout, block it: there is no EDD call for payouts, so contact Zapyd for a higher limit.',
     )
   out.push(
-    '- `risk_parameters`: send every key the configuration lists in `required_risk_parameters`, with the end user\'s real `ip_address` and `device_id`.',
+    '- `risk_parameters`: send `{}`. Add a key only if the configuration lists it in `required_risk_parameters`.',
     `- Quotations expire at \`expiry_time\`. If one expires before you initiate, create a new one; never reuse it.`,
   )
 

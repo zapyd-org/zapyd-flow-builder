@@ -361,12 +361,6 @@ export const ID = {
   payoutQuote: '59bf60c3-e9af-40a7-9d5c-2a1aa191e769',
 }
 const AT_ONCE = 'Read `status` in the response: a customer that is `VERIFIED` at once gets no webhook.'
-const RISK = {
-  ip_address: '203.0.113.10',
-  device_id: 'device-123',
-  suspicious_activity_report: false,
-  law_enforcement_agency_report: false,
-}
 
 export function build(o: Opts): Flow | { unsupported: string } {
   const s = market(o.src)
@@ -528,7 +522,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
                 text: 'Send it only after the customer accepts, with their own `ip_address`. Without this call a US customer never becomes `VERIFIED`. It can run before or after the identity check.',
                 method: 'PATCH',
                 path: '/cms/api/v1/kyc/update-kyc-additional-info',
-                body: { customer_id: ID.payer, additional_info: { agreements_accepted: true }, ip_address: RISK.ip_address },
+                body: { customer_id: ID.payer, additional_info: { agreements_accepted: true }, ip_address: '203.0.113.10' },
                 docs: '/api-reference-exchange/endpoint/kyc/accept-agreements',
               }),
             ]
@@ -566,7 +560,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         network: o.network,
         payment_method: o.payinMethod,
         sending_amount: amount,
-        risk_parameters: RISK,
+        risk_parameters: {},
       },
       docs: '/api-reference-exchange/endpoint/payin/quotation/quotation',
     }, 'Create quotation')
@@ -930,7 +924,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         payment_method: paymentMethod,
         ...(rda ? { receiving_amount: '5100' } : { sending_amount: '60' }),
         is_self_transfer: false,
-        risk_parameters: RISK,
+        risk_parameters: {},
       }
     : {
         customer_id: beneficiaryId,
@@ -940,7 +934,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
         network: o.network,
         payment_method: paymentMethod,
         sending_amount: '60',
-        risk_parameters: RISK,
+        risk_parameters: {},
       }
   const quotePath = remit ? '/pos/api/v1/remittance-payout/quotation' : '/pos/api/v1/payout/quotation'
   const rows: Row[] = []

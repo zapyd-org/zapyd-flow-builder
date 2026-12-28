@@ -138,7 +138,7 @@ const SHARED_KYC = (build(normalize({ ...DEFAULTS, src: 'INR', dst: 'USDC', kyc:
 function onboarding(u: User): JStep[] {
   const c = u.country
   const full = fullKyc(c)
-  // Horizon takes the national number; the response adds the dial code.
+  // The API takes the national number; the response adds the dial code.
   const phone = u.phone.replace(/\D/g, '')
   const steps: JStep[] = [
     app('signup', 'signup', 'signup', 'Name and email', 'Your app collects these. Nothing is sent to Zapyd yet.'),
@@ -2109,7 +2109,7 @@ function QrCard({ value, label, logo, hint }: { value: string; label: string; lo
 const depositRows = (d: Json, method: string): [string, string][] =>
   Object.entries(d)
     .sort(([a], [b]) => Number(b === 'reference') - Number(a === 'reference'))
-    .filter(([k]) => k !== 'rails' && k !== (method === 'WIRE' ? 'routing_number' : 'wire_routing_number'))
+    .filter(([k]) => k !== (method === 'WIRE' ? 'routing_number' : 'wire_routing_number'))
     .map(([k, v]) => [label(k), v && typeof v === 'object' ? Object.values(v).join(', ') : String(v)])
 
 // ---------------------------------------------------------------- flow screens
