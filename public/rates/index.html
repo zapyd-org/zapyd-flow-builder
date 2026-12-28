@@ -396,8 +396,7 @@ html { overflow-x: clip; }   /* the page never scrolls sideways, embedded or not
 <script src="phone.js"></script>
 <script src="core.js"></script>
 <script>
-// The lead form backend, a Vercel function on this site (api/rates.ts): the email code, the Google Sheet and Slack.
-// `npm run dev` proxies it to production (vite.config.ts). Leave empty to simulate requests in the console.
+// Where the forms post. Leave empty to simulate requests in the console.
 const LEAD_KEY = 'zapyd-rates-lead'
 try { Z.unlocked = !!localStorage.getItem(LEAD_KEY) } catch { Z.unlocked = false }
 if (!Z.unlocked) document.body.classList.add('is-gated')
@@ -461,7 +460,7 @@ req.addEventListener('cancel', e => { e.preventDefault(); closeRequest() })     
 req.addEventListener('click', e => { if (e.target === req) closeRequest() })                 // backdrop
 $('reqClose').addEventListener('click', closeRequest); $('reqCancel').addEventListener('click', closeRequest); $('reqOk').addEventListener('click', closeRequest)
 
-// ── Spam checks (api/rates.ts repeats the email and phone rules) ──
+// ── Form checks ──
 // A work email: a real address on a company domain, not a personal or throwaway inbox. A personal provider is
 // matched by its name on a country domain too (yahoo.co.uk, gmx.de)
 const FREE_MAIL = new Set(('gmail googlemail yahoo ymail rocketmail hotmail outlook live msn windowslive passport icloud me mac aol aim ' +
@@ -554,9 +553,7 @@ form.addEventListener('submit', async e => {
   } finally { btn.removeAttribute('aria-busy') }
 })
 
-// ── Page access: a work email first. An email already in the sheet sees the rates; a new one adds name, company and phone
-// (stored in the same sheet). Once per browser ──
-// ponytail: a browser flag, not access control; the rates API stays public
+// ── Page access: a work email first; a new one adds name, company and phone. Once per browser ──
 const lead = $('lead'), leadForm = $('leadForm')
 const leadError = msg => { $('leadError').textContent = msg; $('leadError').hidden = !msg }
 leadForm.addEventListener('input', e => e.target.removeAttribute('aria-invalid'))
@@ -567,7 +564,7 @@ const open = () => {
   $('leadFlag').innerHTML = GLOBE
   leadAt = Date.now(); lead.showModal(); setStep(leadStep)
 }
-// Three steps: the email, then (for an email the sheet doesn't have) name, company and phone, then the code we email
+// Three steps: the email, then (for a new email) name, company and phone, then the code we email
 let leadStep = 'email'
 const STEPS = {
   email: ["Explore Zapyd's rates", "Enter your work email to see the countries Zapyd supports, with today's rate, fees and price history for each.", 'Continue'],
@@ -584,9 +581,8 @@ const setStep = step => {
   leadError(''); ({ email: f.email, more: f.name, code: f.code })[step].focus()
 }
 $('leadChange').addEventListener('click', () => { resetCode(); setStep('email') })
-// True when the sheet already has this email, 'no_mail' when its domain takes no email. Any other failure (no sheet, an
-// older backend) or a reply slower than 5 s asks for the details instead. The lookup runs as soon as the typed email passes
-// its checks, and the page wakes the function while the form is open: Continue usually finds the answer ready
+// True for a known email, 'no_mail' when its domain takes no email. Any other failure, or a reply slower than 5 s, asks for
+// the details instead. The lookup runs as soon as the typed email passes its checks, so Continue usually finds it ready
 const lookups = new Map()
 const known = email => {
   if (!REQUEST_URL) return Promise.resolve(false)
@@ -601,10 +597,10 @@ leadForm.elements.email.addEventListener('input', () => {
   clearTimeout(lookupTimer)
   lookupTimer = setTimeout(() => { const v = leadForm.elements.email.value.trim(); if (v && !emailProblem(v)) known(v) }, 400)
 })
-// An invalid email reads nothing and stores nothing, but starts the function
+// Warm up the lookup
 if (!Z.unlocked && REQUEST_URL) send({ kind: 'lookup', email: '' }).catch(() => {})
 // The browser keeps the email (older visits kept '1'): the corridor form sends it as the requester
-// The sheet no longer has the stored email (a row removed by hand, or a save that failed): forget it and show the
+// The stored email is no longer known: forget it and show the
 // rate card form again; the visitor can send the request once it's done
 const relock = () => {
   try { localStorage.removeItem(LEAD_KEY) } catch {}
@@ -769,7 +765,7 @@ leadForm.addEventListener('submit', async e => {
   }
   btn.setAttribute('aria-busy', 'true'); leadError('')
   try {
-    if (await sendCode()) return unlock()   // on the sheet already (from another browser): no code needed
+    if (await sendCode()) return unlock()   // already known: no code needed
     setStep('code')
   } catch (err) {
     leadError(LEAD_ERRORS[err.message] ?? "Couldn't send the code. Check your connection and try again.")
