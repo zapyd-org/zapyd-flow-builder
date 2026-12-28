@@ -969,7 +969,8 @@ img.kmark { display: block; width: auto; max-width: 160px; height: 24px; border-
   .demo .panel { position: relative; inset: auto; width: auto; max-height: none; }
   .demo .panel-config { order: -1; }
   .demo .panel-code { height: 80vh; }
-  .demo-stage { position: relative; padding: 24px 12px; border-radius: 16px; box-shadow: var(--float-shadow); overflow: visible; }
+  /* As tall as the phone and the restart button, not the flow builder's 70vh: the API calls start below both. */
+  .demo-stage { position: relative; height: auto; padding: 24px 12px; border-radius: 16px; box-shadow: var(--float-shadow); overflow: visible; }
   }
 
 /* ---------------------------------------------------------------- demo journey */
