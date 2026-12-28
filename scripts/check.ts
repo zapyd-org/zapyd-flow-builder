@@ -41,6 +41,8 @@ for (const src of codes)
               // The UI Preview answers every call from data/responses.json. It never converts ahead.
               if (convert === 'auto') for (const s of f.steps) if (s.path) assert(responseKey(s.path, src) in RESPONSES, `${at}: no response for ${s.path}`)
               assert(f.groups.some((g) => g.id === 'g-dest'), `${at}: no destination`)
+              // A fourth card in a row opens behind the code panel on a laptop.
+              for (const { col } of f.groups) assert(f.groups.filter((g) => g.col === col && !g.under).length <= 3, `${at}: more than three cards side by side`)
               // The agent prompt names every call and shows IDs as placeholders, not sample UUIDs.
               const p = prompt(f)
               for (const s of f.steps) if (s.path) assert(p.includes(route(s.path)), `${at}: prompt misses ${s.path}`)

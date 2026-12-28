@@ -70,6 +70,7 @@ The same rules as the docs (see the docs repo's `AGENT.md`, "Product language").
 
 - Put API behavior in `src/flow.ts`, not in the views. When you change a rule the docs set, add or update a spot check at the end of `scripts/check.ts`.
 - No new dependencies for what a few lines can do. Icons are Lucide paths added to `src/icons.tsx`.
+- A canvas row holds at most three cards side by side, or the last one opens behind the code panel. Draw a fourth below its owner with `under` (`npm run check` enforces it). The code list shows one step's cURL at a time.
 - Keep both themes working, keep the canvas usable with keyboard and pointer, and respect `prefers-reduced-motion`.
 
 ## Before you finish
