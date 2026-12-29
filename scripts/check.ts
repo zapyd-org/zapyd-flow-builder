@@ -209,6 +209,13 @@ const autoPrompt = prompt(pre)
 assert(autoPrompt.includes('CONVERSION_WINDOW_CLOSED') && autoPrompt.includes('PAYOUT_QUOTATION_EXPIRED'))
 for (const kyc of ['sdk', 'sharing'] as const) assert(prompt(build(normalize({ ...DEFAULTS, src: 'INR', dst: 'USDC', kyc })) as Flow).includes('needs KYC data first'))
 
+// Outside India the flow reads what the beneficiary still has to give, and quotes only once it is ready.
+for (const f of ['BDT', 'CNY', 'IDR', 'PHP', 'VND']) {
+  const flow = build(normalize({ ...DEFAULTS, src: 'USDC', dst: f }))
+  assert('steps' in flow)
+  assert(flow.steps.find((s) => s.id === 'ben-kyc')?.text.includes('readiness.missing_fields'), f)
+  assert.match(flow.steps.find((s) => s.id === 'ben-address')?.text ?? '', /`readiness\.(REMITTANCE_)?PAYOUT\.status`/, f)
+}
 // The UI Preview offers only supported phone countries, and its examples hold no retired shapes.
 const demo = readFileSync(new URL('../src/Demo.tsx', import.meta.url), 'utf8')
 assert.deepEqual([...demo.matchAll(/iso2: '[a-z]{2}'.*?fiat: '([A-Z]{3})'/g)].map((m) => m[1]).sort(), MARKETS.map((m) => m.fiat).sort(), 'UI Preview countries differ from src/data/markets.json')

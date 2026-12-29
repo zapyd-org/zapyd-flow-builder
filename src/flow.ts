@@ -765,7 +765,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
             id: 'ben-kyc',
             kind: 'api',
             title: 'Read the requirements',
-            text: 'Returns the address fields, and each payout method\'s `identifiers` and `beneficiary_identifiers`.',
+            text: 'Returns the contact and address fields, and each payout method\'s `identifiers` and `beneficiary_identifiers`. `readiness.missing_fields` lists what the customer still has to give.',
             method: 'GET',
             path: `/cms/api/v1/kyc/configuration/${beneficiaryId}`,
             docs: '/api-reference-exchange/endpoint/kyc/configuration-{customer_id}',
@@ -774,7 +774,7 @@ export function build(o: Opts): Flow | { unsupported: string } {
             id: 'ben-address',
             kind: 'api',
             title: address.length ? 'Add the address' : Object.keys(ben).length ? 'Add the beneficiary details' : 'Verify the beneficiary',
-            text: `This call verifies the customer: it stays \`UNVERIFIED\` until then. ${AT_ONCE} ${address.length ? `A \`${capability}\` customer in ${d.country} needs ${address.map((a) => `\`${a}\``).join(', ')}` : `A \`${capability}\` customer in ${d.country} needs no address`}${Object.keys(ben).length ? `, and the \`beneficiary_identifiers\` for ${remit ? 'a receiver' : 'a sender of its own payout'}` : address.length ? '' : ', so send only `customer_id`'}.`,
+            text: `This call verifies the customer: it stays \`UNVERIFIED\` until then. ${AT_ONCE} ${address.length ? `A \`${capability}\` customer in ${d.country} needs ${address.map((a) => `\`${a}\``).join(', ')}` : `A \`${capability}\` customer in ${d.country} needs no address`}${Object.keys(ben).length ? `, and the \`beneficiary_identifiers\` for ${remit ? 'a receiver' : 'a sender of its own payout'}` : address.length ? '' : ', so send only `customer_id`'}. Quote when \`readiness.${capability}.status\` in the response is \`READY\`.`,
             method: 'POST',
             path: '/cms/api/v1/kyc/add-data',
             body: {
