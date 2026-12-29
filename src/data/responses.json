@@ -27,6 +27,7 @@
               }
             }
           },
+          "contact_fields": {},
           "address_fields": [],
           "bank": {
             "default_method": "ACCOUNT_DETAILS",

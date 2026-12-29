@@ -416,13 +416,35 @@ function request(st: Step, edits: Record<string, string> = {}, hash = ''): Json 
 
 // ---------------------------------------------------------------- responses
 
+// The contact data a remittance receiver needs, where it needs any. A PAYOUT customer needs all three.
+const CONTACT = ['full_name', 'email', 'phone']
+const RECEIVER_CONTACT: Record<string, string[]> = { BDT: ['full_name', 'phone'], CNY: CONTACT }
+
 // The KYC requirements of a customer without PAYIN, from the market's own fields.
+// The India PAN is the only KYC field, and India has no payout details, so no readiness.
+// The PAYIN block of an India customer, as the docs' example shows it.
+const required = { type: 'string', required: true, required_for: 'all' }
+const INDIA_PAYIN: Json = {
+  kyc: {
+    method: 'JOURNEY',
+    document_types: ['AADHAAR', 'PASSPORT', 'VOTER_ID', 'DRIVING_LICENSE'],
+    additional_info: { options: ['income_range', 'profession'], rules: { type: 'allOf', min_required: 2 }, income_range: required, profession: required },
+    fields: { tax_number: { required: true } },
+  },
+  address_fields: [],
+  bank: { methods: { ACCOUNT_DETAILS: { identifiers: ['account_number', 'ifsc'] }, UPI: { identifiers: ['vpa'] } } },
+}
+
 function requirements(fiat: string, capability: string): Json {
   const m = market(fiat)!
   const remit = capability === 'REMITTANCE_PAYOUT'
+  const india = fiat === 'INR'
+  const contact = remit ? (RECEIVER_CONTACT[fiat] ?? []) : CONTACT
+  const missing = [...((remit ? m.rails[0].remittance : m.rails[0].beneficiary) ?? []), ...((remit ? m.remittance_address : m.address) ?? [])]
   return {
     [capability]: {
-      kyc: { method: 'DATA', fields: { tax_number: { required: false } } },
+      kyc: { method: 'DATA', fields: india ? { tax_number: { required: false } } : {} },
+      contact_fields: Object.fromEntries(contact.map((k) => [k, { required: true, ...(k === 'full_name' ? { first_and_last: true } : {}) }])),
       address_fields: (remit ? m.remittance_address : m.address) ?? [],
       bank: {
         default_method: m.rails[0].method,
@@ -438,6 +460,7 @@ function requirements(fiat: string, capability: string): Json {
           ]),
         ),
       },
+      ...(india ? {} : { readiness: { status: missing.length ? 'ACTION_REQUIRED' : 'READY', missing_fields: missing } }),
     },
   }
 }
@@ -505,10 +528,13 @@ function respond(st: Step, body: Json = {}, c: Ctx): Json {
     const code = payer ? c.user.country.fiat : c.o.dst
     d.customer_id = payer ? ID.payer : c.data['ben-create']?.id
     d.country = market(code)!.alpha3
-    d.requirements = requirements(code, d.capabilities[0])
+    d.requirements = d.capabilities[0] === 'PAYIN' ? { PAYIN: INDIA_PAYIN } : requirements(code, d.capabilities[0])
   }
   // Without PAYIN, add-data verifies the customer at once.
-  if (path === '/kyc/add-data' && !d.capabilities.includes('PAYIN')) d.status = 'VERIFIED'
+  if (path === '/kyc/add-data' && !d.capabilities.includes('PAYIN')) {
+    d.status = 'VERIFIED'
+    if (c.o.dst !== 'INR') d.readiness = Object.fromEntries(d.capabilities.map((k: string) => [k, { status: 'READY', missing_fields: [] }]))
+  }
   if (path === '/kyc/mock-kyc-status') d.status = isUs(c.user.country) ? 'PROCESSING' : body.kyc_status
   if (path === '/kyc/details') d.customer_id = ID.payer
   if (path.startsWith('/bank/')) {
