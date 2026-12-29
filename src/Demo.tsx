@@ -422,6 +422,19 @@ const RECEIVER_CONTACT: Record<string, string[]> = { BDT: ['full_name', 'phone']
 
 // The KYC requirements of a customer without PAYIN, from the market's own fields.
 // The India PAN is the only KYC field, and India has no payout details, so no readiness.
+// The PAYIN block of an India customer, as the docs' example shows it.
+const required = { type: 'string', required: true, required_for: 'all' }
+const INDIA_PAYIN: Json = {
+  kyc: {
+    method: 'JOURNEY',
+    document_types: ['AADHAAR', 'PASSPORT', 'VOTER_ID', 'DRIVING_LICENSE'],
+    additional_info: { options: ['income_range', 'profession'], rules: { type: 'allOf', min_required: 2 }, income_range: required, profession: required },
+    fields: { tax_number: { required: true } },
+  },
+  address_fields: [],
+  bank: { methods: { ACCOUNT_DETAILS: { identifiers: ['account_number', 'ifsc'] }, UPI: { identifiers: ['vpa'] } } },
+}
+
 function requirements(fiat: string, capability: string): Json {
   const m = market(fiat)!
   const remit = capability === 'REMITTANCE_PAYOUT'
@@ -515,7 +528,7 @@ function respond(st: Step, body: Json = {}, c: Ctx): Json {
     const code = payer ? c.user.country.fiat : c.o.dst
     d.customer_id = payer ? ID.payer : c.data['ben-create']?.id
     d.country = market(code)!.alpha3
-    d.requirements = requirements(code, d.capabilities[0])
+    d.requirements = d.capabilities[0] === 'PAYIN' ? { PAYIN: INDIA_PAYIN } : requirements(code, d.capabilities[0])
   }
   // Without PAYIN, add-data verifies the customer at once.
   if (path === '/kyc/add-data' && !d.capabilities.includes('PAYIN')) {
